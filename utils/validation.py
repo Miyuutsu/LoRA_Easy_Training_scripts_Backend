@@ -191,8 +191,8 @@ def validate_args(args: dict) -> tuple[bool, list[str], dict]:
             
             output_args[file["name"]] = path_obj.as_posix()
     if "network_module" not in output_args:
-        if "guidance_scale" in output_args:
-            output_args["network_module"] = "networks.lora_flux"
+        if is_anima:
+            output_args["network_module"] = "networks.lora_anima"
         else:
             output_args["network_module"] = "networks.lora"
     config = Path("config.json")
@@ -218,7 +218,7 @@ def validate_dataset_args(args: dict) -> tuple[bool, list[str], dict]:
         for arg, val in value.items():
             if (val is None or 
                 (isinstance(val, str) and val.strip() == '') or 
-                (isinstance(val, bool) and value == False)):
+                (isinstance(val, bool) and val == False)):
                 continue
             if arg == "max_token_length" and val == 75:
                 continue

@@ -158,18 +158,10 @@ async def start_training(request: Request) -> JSONResponse:
     accelerate_num_processes = int(request.query_params.get("accelerate_num_processes", "2"))
     accelerate_main_process_port = int(request.query_params.get("accelerate_main_process_port", "29500"))
     match [train_type, is_sdxl, is_flux, is_anima]:
-        case ["lora", False, False, False]:
-            app.state.TRAIN_SCRIPT = "train_network.py"
         case ["lora", True, False, False]:
             app.state.TRAIN_SCRIPT = "sdxl_train_network.py"
-        case ["lora", False, True, False]:
-            app.state.TRAIN_SCRIPT = "flux_train_network.py"
         case ["lora", False, False, True]:
             app.state.TRAIN_SCRIPT = "anima_train_network.py"
-        case ["textual_inversion", False, False, False]:
-            app.state.TRAIN_SCRIPT = "train_textual_inversion.py"
-        case ["textual_inversion", True, False, False]:
-            app.state.TRAIN_SCRIPT = "sdxl_train_textual_inversion.py"
         case _:
             print("Unknown training request: {request.query_params}")
             return JSONResponse(

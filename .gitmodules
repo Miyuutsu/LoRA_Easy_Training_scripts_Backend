@@ -1,4 +1,4 @@
 [submodule "sd_scripts"]
 	path = sd_scripts
 	url = https://github.com/Miyuutsu/sd-scripts
-	branch = miyuu-anima-fixes
+	branch = miyuu-clean-main
