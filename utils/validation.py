@@ -1,10 +1,10 @@
-from pathlib import Path
 import json
+import math
+from pathlib import Path
 
 from library.train_util import BucketManager
-from PIL import Image
-import math
 from LoraEasyCustomOptimizer import OPTIMIZERS
+from PIL import Image
 
 
 def validate(args: dict) -> tuple[bool, bool, list[str], dict, dict]:
@@ -29,18 +29,23 @@ def validate(args: dict) -> tuple[bool, bool, list[str], dict, dict]:
                 args_data["log_prefix"] = args_data["output_name"] + "_"
             else:
                 # Error only if output_name is expected but missing/empty
-                over_errors.append("Log Prefix Mode is 'Output Name', but 'Output Name' in Saving Args is missing or empty.")
-                over_pass = False # Mark overall validation as failed
+                over_errors.append(
+                    "Log Prefix Mode is 'Output Name', but 'Output Name' in Saving Args is missing or empty."
+                )
+                over_pass = False  # Mark overall validation as failed
         elif mode == "manual":
             # Check if log_prefix exists (set by logging UI) and is not empty
             if "log_prefix" not in args_data or not args_data.get("log_prefix", ""):
-                over_errors.append("Log Prefix Mode is 'Manual', but the 'Manual Prefix' is missing or empty.")
-                over_pass = False # Mark overall validation as failed
+                over_errors.append(
+                    "Log Prefix Mode is 'Manual', but the 'Manual Prefix' is missing or empty."
+                )
+                over_pass = False  # Mark overall validation as failed
         elif mode == "disabled":
             if "log_prefix" in args_data:
                 # Clean up if prefix exists but mode is disabled
                 del args_data["log_prefix"]
-        if "log_prefix_mode" in args_data: del args_data["log_prefix_mode"]
+        if "log_prefix_mode" in args_data:
+            del args_data["log_prefix_mode"]
 
     if "run_name_mode" in args_data:
         mode = args_data["run_name_mode"]
@@ -49,17 +54,23 @@ def validate(args: dict) -> tuple[bool, bool, list[str], dict, dict]:
                 args_data["wandb_run_name"] = args_data["output_name"]
             else:
                 # Error only if output_name is expected but missing/empty
-                over_errors.append("Log Prefix Mode is 'Output Name', but 'Output Name' in Saving Args is missing or empty.")
-                over_pass = False # Mark overall validation as failed
+                over_errors.append(
+                    "Log Prefix Mode is 'Output Name', but 'Output Name' in Saving Args is missing or empty."
+                )
+                over_pass = False  # Mark overall validation as failed
         elif mode == "manual":
             if "run_name" not in args_data or not args_data.get("run_name", ""):
-                over_errors.append("Log Prefix Mode is 'Manual', but the 'Manual Run Name' is missing or empty.")
-                over_pass = False # Mark overall validation as failed
-                args_data["wandb_run_name"] = args_data["run_name"]
+                over_errors.append(
+                    "Run Name Mode is 'Manual', but the 'Manual Run Name' is missing or empty."
+                )
+                over_pass = False  # Mark overall validation as failed
+            else:
+                args_data["wandb_run_name"] = args_data.pop("run_name")
         elif mode == "default":
             if "run_name" in args_data:
                 del args_data["run_name"]
-        if "run_name_mode" in args_data: del args_data["run_name_mode"]
+        if "run_name_mode" in args_data:
+            del args_data["run_name_mode"]
 
     # Get num_processes from accelerate settings for multi-GPU step calculations
     accelerate = args.get("accelerate", {})
@@ -83,8 +94,7 @@ def validate_args(args: dict) -> tuple[bool, list[str], dict]:
     output_args = {}
 
     for key, value in args.items():
-        if (value is None or 
-            (isinstance(value, str) and value.strip() == '')):
+        if value is None or (isinstance(value, str) and value.strip() == ""):
             passed_validation = False
             errors.append(f"No data filled in for {key}")
             continue
@@ -129,9 +139,11 @@ def validate_args(args: dict) -> tuple[bool, list[str], dict]:
                 passed_validation = False
                 errors.append("Keep Tokens Separator is an empty string")
                 continue
-            if (val is None or 
-                (isinstance(val, str) and val.strip() == '') or 
-                (isinstance(val, bool) and val == False)):
+            if (
+                val is None
+                or (isinstance(val, str) and val.strip() == "")
+                or (isinstance(val, bool) and val == False)
+            ):
                 continue
             if isinstance(val, str):
                 if val.strip().lower() == "true":
@@ -161,11 +173,11 @@ def validate_args(args: dict) -> tuple[bool, list[str], dict]:
             passed_validation = False
             errors.append(f"{file['name']} is not found")
             continue
-        
+
         # Check if argument is present
         if file["name"] in output_args:
             path_obj = Path(output_args[file["name"]])
-            
+
             # Special handling for creating directories
             if file["name"] in ["output_dir", "logging_dir"]:
                 # If it doesn't exist, check if the parent/root is valid before creating
@@ -173,9 +185,11 @@ def validate_args(args: dict) -> tuple[bool, list[str], dict]:
                     # Check if the parent path exists (or the path is relative and valid)
                     if not path_obj.parent.exists():
                         passed_validation = False
-                        errors.append(f"Parent path for {file['name']} '{path_obj.parent}' does not exist")
+                        errors.append(
+                            f"Parent path for {file['name']} '{path_obj.parent}' does not exist"
+                        )
                         continue
-                    
+
                     try:
                         path_obj.mkdir(parents=True, exist_ok=True)
                     except OSError as e:
@@ -188,7 +202,7 @@ def validate_args(args: dict) -> tuple[bool, list[str], dict]:
                 passed_validation = False
                 errors.append(f"{file['name']} input '{output_args[file['name']]}' does not exist")
                 continue
-            
+
             output_args[file["name"]] = path_obj.as_posix()
     if "network_module" not in output_args:
         if is_anima:
@@ -208,17 +222,18 @@ def validate_dataset_args(args: dict) -> tuple[bool, list[str], dict]:
     output_args = {"general": {}, "subsets": []}
 
     for key, value in args.items():
-        if (value is None or 
-                (isinstance(value, str) and value.strip() == '')):
+        if value is None or (isinstance(value, str) and value.strip() == ""):
             passed_validation = False
             errors.append(f"No Data filled in for {key}")
             continue
         if key == "subsets":
             continue
         for arg, val in value.items():
-            if (val is None or
-                (isinstance(val, str) and val.strip() == '') or
-                (isinstance(val, bool) and val == False)):
+            if (
+                val is None
+                or (isinstance(val, str) and val.strip() == "")
+                or (isinstance(val, bool) and val == False)
+            ):
                 continue
             if arg == "max_token_length" and val == 75:
                 continue
@@ -238,11 +253,14 @@ def validate_subset(args: dict) -> tuple[bool, list[str], dict]:
     passed_validation = True
     errors = []
     output_args = {
-        key: value for key, value in args.items() if not 
-        (value is None or 
-         (isinstance(value, str) and value.strip() == '') or 
-         (isinstance(value, bool) and value == False))
-         }
+        key: value
+        for key, value in args.items()
+        if not (
+            value is None
+            or (isinstance(value, str) and value.strip() == "")
+            or (isinstance(value, bool) and value == False)
+        )
+    }
     name = "subset"
     if "name" in output_args:
         name = output_args["name"]
@@ -252,7 +270,7 @@ def validate_subset(args: dict) -> tuple[bool, list[str], dict]:
         errors.append(f"Image directory path for '{name}' does not exist")
     else:
         output_args["image_dir"] = Path(output_args["image_dir"]).as_posix()
-        
+
     if "target_image_dir" in output_args and Path(output_args["target_image_dir"]).exists():
         output_args["target_image_dir"] = Path(output_args["target_image_dir"]).as_posix()
 
@@ -275,7 +293,7 @@ def validate_restarts(args: dict, dataset: dict, num_processes: int = 1) -> None
         )
     steps = steps // args["lr_scheduler_num_cycles"]
     args["lr_scheduler_args"].append(f"first_cycle_max_steps={steps}")
-    #del args["lr_scheduler_num_cycles"]
+    # del args["lr_scheduler_num_cycles"]
 
 
 def validate_warmup_ratio(args: dict, dataset: dict, num_processes: int = 1) -> None:
@@ -292,7 +310,9 @@ def validate_warmup_ratio(args: dict, dataset: dict, num_processes: int = 1) -> 
         )
     steps = round(steps * args["warmup_ratio"])
     if "lr_scheduler_type" in args:
-        args["lr_scheduler_args"].append(f"warmup_steps={steps // args.get('lr_scheduler_num_cycles', 1)}")
+        args["lr_scheduler_args"].append(
+            f"warmup_steps={steps // args.get('lr_scheduler_num_cycles', 1)}"
+        )
     else:
         args["lr_warmup_steps"] = steps
     del args["warmup_ratio"]
@@ -302,7 +322,9 @@ def validate_existing_files(args: dict) -> None:
     file_name = Path(f"{args['output_dir']}/{args.get('output_name', 'last')}.safetensors")
     offset = 1
     while file_name.exists():
-        file_name = Path(f"{args['output_dir']}/{args.get('output_name', 'last')}_{offset}.safetensors")
+        file_name = Path(
+            f"{args['output_dir']}/{args.get('output_name', 'last')}_{offset}.safetensors"
+        )
         offset += 1
     if offset > 1:
         print(f"Duplicate file found, changing file name to {file_name.stem}")
@@ -319,7 +341,7 @@ def validate_sdxl(args: dict) -> bool:
 def validate_save_tags(dataset: dict) -> dict:
     tags = {}
     for subset in dataset["subsets"]:
-        if 'is_val' in subset and subset['is_val']:
+        if "is_val" in subset and subset["is_val"]:
             continue
         subset_dir = Path(subset["image_dir"])
         if not subset_dir.is_dir():
@@ -337,13 +359,14 @@ def validate_optimizer(args: dict) -> None:
     opt_type_lower = args["optimizer_type"].lower()
 
     if opt_type_lower in OPTIMIZERS:
-        args["optimizer_type"] = f"{OPTIMIZERS[opt_type_lower].__module__}.{OPTIMIZERS[opt_type_lower].__qualname__}"
+        args["optimizer_type"] = (
+            f"{OPTIMIZERS[opt_type_lower].__module__}.{OPTIMIZERS[opt_type_lower].__qualname__}"
+        )
         return
-    
 
 
 def get_tags_from_file(file: str, tags: dict) -> None:
-    with open(file, "r", encoding="utf-8") as f:
+    with open(file, encoding="utf-8") as f:
         temp = f.read().replace(", ", ",").split(",")
         for tag in temp:
             if tag in tags:
@@ -381,7 +404,7 @@ def calculate_steps(
         bucketManager = BucketManager(False, resolution, None, None, None, False)
         bucketManager.set_predefined_resos([resolution])
     for subset in subsets:
-        if 'is_val' in subset and subset['is_val']:
+        if "is_val" in subset and subset["is_val"]:
             continue
         for image in Path(subset["image_dir"]).iterdir():
             if image.suffix not in supported_types:

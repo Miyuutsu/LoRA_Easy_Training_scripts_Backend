@@ -1,11 +1,12 @@
 import atexit
-from pathlib import Path
 import re
 import subprocess
+from pathlib import Path
 from typing import NamedTuple
+
+import yaml
 from pycloudflared.try_cloudflare import TryCloudflare
 from pycloudflared.util import download, get_info
-import yaml
 
 
 class Urls(NamedTuple):
@@ -36,9 +37,7 @@ class TryCloudFlareConfig(TryCloudflare):
         if config and config.is_file() and config.suffix == ".yml":
             temp = yaml.safe_load(config.open("r", encoding="utf-8"))
             if "url" not in temp:
-                print(
-                    "url not found in config, defaulting to url http://127.0.0.1:8000"
-                )
+                print("url not found in config, defaulting to url http://127.0.0.1:8000")
                 failed_config = True
             port = temp.get("url", ":8000").split(":")[1]
 
@@ -49,12 +48,7 @@ class TryCloudFlareConfig(TryCloudflare):
                 self._print(urls.tunnel, urls.metrics)
             return urls
 
-        if (
-            config
-            and config.is_file()
-            and config.suffix == ".yml"
-            and not failed_config
-        ):
+        if config and config.is_file() and config.suffix == ".yml" and not failed_config:
             args = [info.executable, "tunnel", "--config", config.as_posix()]
         else:
             args = [info.executable, "tunnel", "--url", f"http://127.0.0.1:{port}"]

@@ -19,7 +19,7 @@ from LoraEasyCustomOptimizer.compass import Compass
 from LoraEasyCustomOptimizer.scion import SCION
 from LoraEasyCustomOptimizer.utils import OPTIMIZER
 
-OPTIMIZER_LIST: List[OPTIMIZER] = [
+OPTIMIZER_LIST: list[OPTIMIZER] = [
     ADOPT,
     AdaMuon_adv,
     AdamW_adv,
@@ -36,6 +36,6 @@ OPTIMIZER_LIST: List[OPTIMIZER] = [
     SinkSGD_adv,
 ]
 
-OPTIMIZERS: Dict[str, OPTIMIZER] = {
+OPTIMIZERS: dict[str, OPTIMIZER] = {
     optimizer.__name__.lower(): optimizer for optimizer in OPTIMIZER_LIST
 }

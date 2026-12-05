@@ -3,12 +3,23 @@ import math
 from enum import IntEnum
 
 import torch
-
 from pytorch_optimizer.base.exception import NoSparseGradientError
 from pytorch_optimizer.base.optimizer import BaseOptimizer
 from pytorch_optimizer.base.type import Closure, Defaults, Loss, ParamGroup
-from .utils import apply_weight_decay, copy_stochastic_, UPDATE_STRATEGY, NORM_TYPE, _paper_orthograd, agc, _get_compiled_stable_spam_clipping, _stable_spam_clipping_impl, SSCCosineDecay, newton_schulz_
-from typing import Dict, Optional
+
+from .utils import (
+    NORM_TYPE,
+    UPDATE_STRATEGY,
+    SSCCosineDecay,
+    _get_compiled_stable_spam_clipping,
+    _paper_orthograd,
+    _stable_spam_clipping_impl,
+    agc,
+    apply_weight_decay,
+    copy_stochastic_,
+    newton_schulz_,
+)
+
 
 class LMONorm(IntEnum):
     r"""normalization types."""
@@ -162,7 +173,7 @@ class SpectralConv(Norm):
         return x_fp64.to(dtype=x.dtype)
 
     def lmo(self, grad: torch.Tensor, eps: float = 1e-8) -> torch.Tensor:
-        
+
         grad = newton_schulz_(grad, self.num_steps)
 
         d_out, d_in, kernel_size, *_ = grad.size()
@@ -284,22 +295,26 @@ def build_lmo_norm(norm_type: int, **kwargs) -> Norm:  # noqa: PLR0911
         return Row(**kwargs)
     return Norm()
 
+
 class SCION(BaseOptimizer):
     r"""Training Deep Learning Models with Norm-Constrained LMOs.
 
     Example:
         >>> radius = 50.0
-        >>> parameter_groups = [{
-        ...     'params': model.transformer.h.parameters(),
-        ...     'norm_type': 'spectral',
-        ...     'norm_kwargs': {},
-        ...     'scale': radius,
-        ... }, {
-        ...     'params': model.lm_head.parameters(),
-        ...     'norm_type': 'sign',
-        ...     'norm_kwargs': {},
-        ...     'scale': radius * 60.0,
-        ... }]
+        >>> parameter_groups = [
+        ...     {
+        ...         "params": model.transformer.h.parameters(),
+        ...         "norm_type": "spectral",
+        ...         "norm_kwargs": {},
+        ...         "scale": radius,
+        ...     },
+        ...     {
+        ...         "params": model.lm_head.parameters(),
+        ...         "norm_type": "sign",
+        ...         "norm_kwargs": {},
+        ...         "scale": radius * 60.0,
+        ...     },
+        ... ]
         >>> optimizer = SCION(parameter_groups)
 
         For more details, checkout here https://github.com/LIONS-EPFL/scion/tree/main?tab=readme-ov-file#examples
@@ -324,25 +339,25 @@ class SCION(BaseOptimizer):
         momentum: float = 0.1,
         constraint: bool = False,
         norm_type: int = LMONorm.AUTO,
-        norm_kwargs: Optional[Dict] = None,
+        norm_kwargs: dict | None = None,
         scale: float = 1.0,
         weight_decay: float = 0.0,
         weight_decouple: bool = True,
         use_orthograd: bool = False,
-        adaptive_clip: Optional[float] = None,
+        adaptive_clip: float | None = None,
         adaptive_clip_eps: float = 1e-3,
-        adaptive_clip_type: NORM_TYPE = 'layer',
-        update_strategy: UPDATE_STRATEGY = 'unmodified',
-        use_stable_spam_clipping:bool = False,
-        ssc_t_max: Optional[int] = None,
+        adaptive_clip_type: NORM_TYPE = "layer",
+        update_strategy: UPDATE_STRATEGY = "unmodified",
+        use_stable_spam_clipping: bool = False,
+        ssc_t_max: int | None = None,
         use_focus: bool = False,
         focus_beta: float = 0.999,
         torch_compile: bool = False,
         **kwargs,
     ):
         self.validate_learning_rate(lr)
-        self.validate_range(momentum, 'momentum', 0.0, 1.0, '(]')
-        self.validate_positive(scale, 'scale')
+        self.validate_range(momentum, "momentum", 0.0, 1.0, "(]")
+        self.validate_positive(scale, "scale")
 
         self.ssc_t_max = ssc_t_max
         self.warmup = SSCCosineDecay(1.0, ssc_t_max, eta_min=0.5) if ssc_t_max is not None else None
@@ -351,29 +366,29 @@ class SCION(BaseOptimizer):
             norm_kwargs = {}
 
         defaults: Defaults = {
-            'lr': lr,
-            'momentum': momentum,
-            'constraint': constraint,
-            'norm_type': norm_type,
-            'norm_kwargs': norm_kwargs,
-            'scale': scale,
-            'weight_decay': weight_decay,
-            'weight_decouple': weight_decouple,
-            'use_orthograd': use_orthograd,
-            'adaptive_clip': adaptive_clip,
-            'adaptive_clip_eps': adaptive_clip_eps,
-            'adaptive_clip_type': adaptive_clip_type,
-            'update_strategy': update_strategy,
-            'use_stable_spam_clipping':use_stable_spam_clipping,
-            'use_focus':use_focus,
-            'focus_beta':focus_beta,
-            'torch_compile': torch_compile,
+            "lr": lr,
+            "momentum": momentum,
+            "constraint": constraint,
+            "norm_type": norm_type,
+            "norm_kwargs": norm_kwargs,
+            "scale": scale,
+            "weight_decay": weight_decay,
+            "weight_decouple": weight_decouple,
+            "use_orthograd": use_orthograd,
+            "adaptive_clip": adaptive_clip,
+            "adaptive_clip_eps": adaptive_clip_eps,
+            "adaptive_clip_type": adaptive_clip_type,
+            "update_strategy": update_strategy,
+            "use_stable_spam_clipping": use_stable_spam_clipping,
+            "use_focus": use_focus,
+            "focus_beta": focus_beta,
+            "torch_compile": torch_compile,
         }
         super().__init__(params, defaults)
 
     def __str__(self) -> str:
-        return 'SCION'
-    
+        return "SCION"
+
     def init_group(self, group, **kwargs) -> None:
         pass
 
@@ -384,15 +399,15 @@ class SCION(BaseOptimizer):
     @torch.no_grad()
     def init(self):
         for group in self.param_groups:
-            norm = build_lmo_norm(group['norm_type'], **group['norm_kwargs'])
-            for p in group['params']:
+            norm = build_lmo_norm(group["norm_type"], **group["norm_kwargs"])
+            for p in group["params"]:
                 norm.init(p)
-                p.mul_(group['scale'])
+                p.mul_(group["scale"])
                 state = self.state[p]
-                state['d'] = torch.zeros_like(p)
+                state["d"] = torch.zeros_like(p)
 
-                if group['use_focus']:
-                    state['pbar'] = torch.zeros_like(p)
+                if group["use_focus"]:
+                    state["pbar"] = torch.zeros_like(p)
 
     @torch.no_grad()
     def step(self, closure: Closure = None) -> Loss:
@@ -402,28 +417,30 @@ class SCION(BaseOptimizer):
                 loss = closure()
 
         for group in self.param_groups:
-            if 'step' in group:
-                group['step'] += 1
+            if "step" in group:
+                group["step"] += 1
             else:
-                group['step'] = 1
+                group["step"] = 1
 
-            norm = build_lmo_norm(group['norm_type'], **group['norm_kwargs'])
+            norm = build_lmo_norm(group["norm_type"], **group["norm_kwargs"])
 
-            use_orthograd = group['use_orthograd']
-            adaptive_clip = group['adaptive_clip']
-            adaptive_clip_eps = group['adaptive_clip_eps']
-            adaptive_clip_type = group['adaptive_clip_type']
-            update_strategy  = group['update_strategy']
-            focus_beta = group['focus_beta']
-            use_focus = group['use_focus']
-            bias_correction2: float = self.debias(focus_beta, group['step'])
+            use_orthograd = group["use_orthograd"]
+            adaptive_clip = group["adaptive_clip"]
+            adaptive_clip_eps = group["adaptive_clip_eps"]
+            adaptive_clip_type = group["adaptive_clip_type"]
+            update_strategy = group["update_strategy"]
+            focus_beta = group["focus_beta"]
+            use_focus = group["use_focus"]
+            bias_correction2: float = self.debias(focus_beta, group["step"])
 
             use_stable_spam_clipping = group["use_stable_spam_clipping"]
 
             if use_stable_spam_clipping:
-                scale: float = self.warmup.get_death_rate(group['step']) if self.warmup is not None else 1.0
+                scale: float = (
+                    self.warmup.get_death_rate(group["step"]) if self.warmup is not None else 1.0
+                )
 
-            for p in group['params']:
+            for p in group["params"]:
                 if p.grad is None:
                     continue
 
@@ -433,12 +450,12 @@ class SCION(BaseOptimizer):
                     raise NoSparseGradientError(str(self))
 
                 state = self.state[p]
-                if 'd' not in state:
-                    state['d'] = torch.zeros_like(p)
+                if "d" not in state:
+                    state["d"] = torch.zeros_like(p)
                     if use_focus:
-                        state['pbar'] = torch.zeros_like(p)
+                        state["pbar"] = torch.zeros_like(p)
 
-                d = state['d']
+                d = state["d"]
 
                 if p.dtype == torch.bfloat16:
                     grad = grad.to(torch.float32)
@@ -449,68 +466,72 @@ class SCION(BaseOptimizer):
                     _paper_orthograd(p_fp32, grad)
 
                 if adaptive_clip is not None and adaptive_clip > 0:
-                    grad = agc(p=p_fp32, grad=grad, agc_clip_val=adaptive_clip, agc_eps=adaptive_clip_eps, norm_type=adaptive_clip_type)
+                    grad = agc(
+                        p=p_fp32,
+                        grad=grad,
+                        agc_clip_val=adaptive_clip,
+                        agc_eps=adaptive_clip_eps,
+                        norm_type=adaptive_clip_type,
+                    )
 
                 if use_stable_spam_clipping:
-                    if group['torch_compile']:
-                        grad = _get_compiled_stable_spam_clipping()(state,
-                                            grad,
-                                            step=group['step'],
-                                            scale=scale)
+                    if group["torch_compile"]:
+                        grad = _get_compiled_stable_spam_clipping()(
+                            state, grad, step=group["step"], scale=scale
+                        )
                     else:
-                        grad = _stable_spam_clipping_impl(state, 
-                                            grad, 
-                                            step=group['step'], 
-                                            scale=scale)
+                        grad = _stable_spam_clipping_impl(
+                            state, grad, step=group["step"], scale=scale
+                        )
 
-                d.mul_(1.0 - group['momentum']).add_(grad, alpha=group['momentum'])
+                d.mul_(1.0 - group["momentum"]).add_(grad, alpha=group["momentum"])
 
                 if use_focus:
-                    pbar = state['pbar']
+                    pbar = state["pbar"]
                     if p.dtype == torch.bfloat16:
                         pbar = pbar.to(torch.float32)
 
                     pbar.mul_(focus_beta).add_(p_fp32, alpha=1.0 - focus_beta)
 
-                update = norm.lmo(d).mul_(group['scale'])
-                
-                if not use_focus:
-                    if group['constraint']:
-                        p_fp32.mul_(1.0 - group['lr'])
+                update = norm.lmo(d).mul_(group["scale"])
 
-                    if not group['constraint'] and group['weight_decay'] > 0.0:
+                if not use_focus:
+                    if group["constraint"]:
+                        p_fp32.mul_(1.0 - group["lr"])
+
+                    if not group["constraint"] and group["weight_decay"] > 0.0:
                         apply_weight_decay(
                             p_fp32,
                             grad,
-                            lr=group['lr'],
-                            weight_decay=group['weight_decay'],
-                            weight_decouple=group['weight_decouple'],
+                            lr=group["lr"],
+                            weight_decay=group["weight_decay"],
+                            weight_decouple=group["weight_decouple"],
                             fixed_decay=False,
-                            torch_compile=group.get('torch_compile', False),
+                            torch_compile=group.get("torch_compile", False),
                         )
 
-                if update_strategy in {'cautious','grams','both'}:
-                    if update_strategy in {'cautious','both'}:
+                if update_strategy in {"cautious", "grams", "both"}:
+                    if update_strategy in {"cautious", "both"}:
                         mask = (update * grad > 0).to(grad.dtype)
                         mask.div_(mask.mean().clamp_(min=1e-3))
                         update = update * mask
-                    if update_strategy in {'grams','both'}:
+                    if update_strategy in {"grams", "both"}:
                         update.copy_(torch.sign(grad) * update.abs())
 
                 if use_focus:
                     pbar_hat = pbar / bias_correction2
 
-                    if group['weight_decay'] > 0.0:
-                        p_fp32.add_(pbar_hat, alpha=-group['lr'] * group['weight_decay'])
+                    if group["weight_decay"] > 0.0:
+                        p_fp32.add_(pbar_hat, alpha=-group["lr"] * group["weight_decay"])
 
                 update = (p_fp32 - pbar_hat).sign_().mul_(0.1).add_(torch.sign(d))
 
-                p_fp32.add_(update, alpha=-group['lr'])
+                p_fp32.add_(update, alpha=-group["lr"])
 
                 if p.dtype == torch.bfloat16:
                     copy_stochastic_(state["d"], d)
                     if use_focus:
-                        copy_stochastic_(state['pbar'], pbar)
+                        copy_stochastic_(state["pbar"], pbar)
                     copy_stochastic_(p, p_fp32)
 
         return loss

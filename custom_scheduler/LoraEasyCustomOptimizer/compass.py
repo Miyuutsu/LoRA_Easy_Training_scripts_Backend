@@ -4,6 +4,7 @@
 
 import torch
 from torch.optim import Optimizer
+
 from .utils import copy_stochastic_
 
 
@@ -47,7 +48,7 @@ class Compass(Optimizer):
             weight_decay=weight_decay,
             centralization=centralization,
         )
-        super(Compass, self).__init__(params, defaults)
+        super().__init__(params, defaults)
 
     def step(self, closure=None):
         loss = closure() if closure is not None else None
@@ -88,7 +89,11 @@ class Compass(Optimizer):
 
                 # center the gradient vector
                 if centralization != 0:
-                    grad.sub_(grad.mean(dim=tuple(range(1, grad.dim())), keepdim=True).mul_(centralization))
+                    grad.sub_(
+                        grad.mean(dim=tuple(range(1, grad.dim())), keepdim=True).mul_(
+                            centralization
+                        )
+                    )
 
                 # bias correction step size
                 # soft warmup

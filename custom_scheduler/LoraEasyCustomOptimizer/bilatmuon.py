@@ -88,16 +88,15 @@ heavy work lives in pure per-mode core functions that can be torch.compiled
 """
 
 import math
-from typing import Dict, Optional, Tuple
 
 import torch
 from torch.optim import Optimizer
 
 from LoraEasyCustomOptimizer.lofac import (
     GRAM_NEWTON_SCHULZ_2STEP_COEFFS,
-    copy_stochastic_,
     _poly_beta,
     _reshape_to_2d,
+    copy_stochastic_,
 )
 
 
@@ -143,7 +142,7 @@ def _precondition_grad(
 def _robust_svd(
     A: torch.Tensor,
     gesvd: bool = False,
-) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     r"""SVD that survives degenerate/clustered singular spectra.
 
     torch.linalg.svd (LAPACK gesdd / cuSOLVER) can fail to converge on
@@ -176,6 +175,7 @@ def _robust_svd(
     try:
         import numpy as np
         from scipy.linalg import svd as _scipy_svd
+
         u, s, vh = _scipy_svd(
             A.detach().to(torch.float64).cpu().numpy(),
             full_matrices=False,
@@ -188,8 +188,8 @@ def _robust_svd(
         )
     except ImportError:
         raise torch.linalg.LinAlgError(
-            "linalg.svd failed to converge and no robust fallback "
-            "(scipy) is available") from None
+            "linalg.svd failed to converge and no robust fallback (scipy) is available"
+        ) from None
 
 
 def _svd_split(
@@ -198,7 +198,7 @@ def _svd_split(
     p: float,
     q: float,
     canonicalize: bool = False,
-) -> Tuple[torch.Tensor, torch.Tensor]:
+) -> tuple[torch.Tensor, torch.Tensor]:
     r"""Asymmetric-SVD factors (a, b) with a @ b ~= M and p + q = 1.
 
     a = U[:, :rank] * Sigma[:rank]^p (m x r), b = Sigma[:rank]^q * Vh[:rank]
@@ -232,7 +232,7 @@ def _rsvd_split(
     oversample: int,
     power: int,
     canonicalize: bool = False,
-) -> Tuple[torch.Tensor, torch.Tensor]:
+) -> tuple[torch.Tensor, torch.Tensor]:
     r"""Randomized-SVD factors (a, b) with a @ b ~= M and p + q = 1.
 
     Standard randomized range finder: Y = (M M^T)^power M Omega (Omega an
@@ -267,9 +267,7 @@ def _rsvd_split(
     return u, b
 
 
-def _canonicalize(
-    a: torch.Tensor, b: torch.Tensor
-) -> Tuple[torch.Tensor, torch.Tensor]:
+def _canonicalize(a: torch.Tensor, b: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     """Sign-canonicalize the column signs of a (mirrored onto b)."""
     idx = a.abs().argmax(dim=0)
     cs = a.gather(0, idx.unsqueeze(0)).squeeze(0)
@@ -329,7 +327,7 @@ def _als_solve(
 def _rebalance_pair(
     a: torch.Tensor,
     b: torch.Tensor,
-) -> Tuple[torch.Tensor, torch.Tensor]:
+) -> tuple[torch.Tensor, torch.Tensor]:
     r"""Norm-rebalance the pair so ||a||_F == ||b||_F (NaN-safe).
 
     The composed product and cross-Gramian are invariant under the
@@ -354,7 +352,7 @@ def bilateral_newton_schulz(
     eps: float = 1e-8,
     ortho_dtype: torch.dtype = torch.bfloat16,
     fold: bool = True,
-) -> Tuple[torch.Tensor, torch.Tensor]:
+) -> tuple[torch.Tensor, torch.Tensor]:
     r"""Mutual Newton-Schulz: orthogonalize A and B against each other.
 
     Each substep applies the same r x r polynomial P = p(C) in the shared
@@ -422,7 +420,7 @@ def _compose_tail(
     ortho_dtype: torch.dtype,
     ns_substeps: int,
     rescale_ortho: bool,
-) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Mutual NS -> compose -> scale -> rebalance. Pure.
 
     Returns (U, V, delta) with delta = U @ V rescaled by a single scalar:
@@ -440,9 +438,7 @@ def _compose_tail(
     cannot drift apart and ill-condition their ALS solves.
     """
     pre_norm = torch.trace((A.mT @ A) @ (B @ B.mT)).clamp_min(0.0).double().sqrt().float()
-    u_hat, v_hat = bilateral_newton_schulz(
-        A, B, ns_substeps, eps, ortho_dtype
-    )
+    u_hat, v_hat = bilateral_newton_schulz(A, B, ns_substeps, eps, ortho_dtype)
     u_hat, v_hat = _rebalance_pair(u_hat, v_hat)
     delta = u_hat @ v_hat
     denom = delta.norm()
@@ -471,7 +467,7 @@ def _bilatmuon_full_svd_core(
     ns_substeps: int,
     rescale_ortho: bool,
     step: torch.Tensor,
-) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """Full mode, SVD: momentumize M, decompose it, mutually orthogonalize,
     compose. Returns (M, A, B, delta) with (A, B) the balanced pair."""
     if quantize_grad:
@@ -480,7 +476,13 @@ def _bilatmuon_full_svd_core(
     M = torch.where(torch.isfinite(M), M, g)
     A, B = _svd_split(M, rank, p, q)
     u_hat, v_hat, delta = _compose_tail(
-        A, B, rank, eps, ortho_dtype, ns_substeps, rescale_ortho,
+        A,
+        B,
+        rank,
+        eps,
+        ortho_dtype,
+        ns_substeps,
+        rescale_ortho,
     )
     return M, u_hat, v_hat, delta
 
@@ -501,7 +503,7 @@ def _bilatmuon_full_als_core(
     rescale_ortho: bool,
     als_eps: float,
     step: torch.Tensor,
-) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """Full mode, ALS: momentumize M, fit the factors with one SVD-free
     warm-started half-sweep, mutually orthogonalize, compose."""
     if quantize_grad:
@@ -516,7 +518,13 @@ def _bilatmuon_full_als_core(
         A, B = _canonicalize(A, B)
         A, B = _rebalance_pair(A, B)
         u_hat, v_hat, delta = _compose_tail(
-            A, B, rank, eps, ortho_dtype, ns_substeps, rescale_ortho,
+            A,
+            B,
+            rank,
+            eps,
+            ortho_dtype,
+            ns_substeps,
+            rescale_ortho,
         )
         return M, u_hat, v_hat, delta
     # Dead momentum (gradient ~ 0 long enough for the EMA to decay): the
@@ -543,7 +551,7 @@ def _bilatmuon_factored_svd_core(
     rescale_ortho: bool,
     step: torch.Tensor,
     als_eps: float,
-) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Factored mode, SVD: decompose the gradient, momentumize each factor
     with its own rate, mutually orthogonalize, compose."""
     if quantize_grad:
@@ -555,7 +563,13 @@ def _bilatmuon_factored_svd_core(
     m_B = torch.where(torch.isfinite(m_B), m_B, b)
     m_A, m_B = _rebalance_pair(m_A, m_B)
     _, _, delta = _compose_tail(
-        m_A, m_B, rank, eps, ortho_dtype, ns_substeps, rescale_ortho,
+        m_A,
+        m_B,
+        rank,
+        eps,
+        ortho_dtype,
+        ns_substeps,
+        rescale_ortho,
     )
     return m_A, m_B, delta
 
@@ -576,7 +590,7 @@ def _bilatmuon_full_rsvd_core(
     step: torch.Tensor,
     oversample: int,
     power: int,
-) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """Full mode, randomized SVD: momentumize M, decompose it with the
     randomized range finder, mutually orthogonalize, compose."""
     if quantize_grad:
@@ -585,7 +599,13 @@ def _bilatmuon_full_rsvd_core(
     M = torch.where(torch.isfinite(M), M, g)
     A, B = _rsvd_split(M, rank, p, q, omega, oversample, power)
     u_hat, v_hat, delta = _compose_tail(
-        A, B, rank, eps, ortho_dtype, ns_substeps, rescale_ortho,
+        A,
+        B,
+        rank,
+        eps,
+        ortho_dtype,
+        ns_substeps,
+        rescale_ortho,
     )
     return M, u_hat, v_hat, delta
 
@@ -609,20 +629,25 @@ def _bilatmuon_factored_rsvd_core(
     oversample: int,
     power: int,
     als_eps: float,
-) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Factored mode, randomized SVD: decompose the gradient, momentumize
     each factor with its own rate, mutually orthogonalize, compose."""
     if quantize_grad:
         g = _stoch_round_fp32(g)
-    a, b = _rsvd_split(g, rank, p, q, omega, oversample, power,
-                       canonicalize=True)
+    a, b = _rsvd_split(g, rank, p, q, omega, oversample, power, canonicalize=True)
     m_A = m_A * poly_A + (1.0 - poly_A) * a
     m_B = m_B * poly_B + (1.0 - poly_B) * b
     m_A = torch.where(torch.isfinite(m_A), m_A, a)
     m_B = torch.where(torch.isfinite(m_B), m_B, b)
     m_A, m_B = _rebalance_pair(m_A, m_B)
     _, _, delta = _compose_tail(
-        m_A, m_B, rank, eps, ortho_dtype, ns_substeps, rescale_ortho,
+        m_A,
+        m_B,
+        rank,
+        eps,
+        ortho_dtype,
+        ns_substeps,
+        rescale_ortho,
     )
     return m_A, m_B, delta
 
@@ -643,7 +668,7 @@ def _bilatmuon_factored_als_core(
     rescale_ortho: bool,
     step: torch.Tensor,
     als_eps: float,
-) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Factored mode, ALS: fit the gradient with an SVD-free half-sweep
     against the momentum factors, momentumize, mutually orthogonalize."""
     if quantize_grad:
@@ -659,7 +684,13 @@ def _bilatmuon_factored_als_core(
     m_B = torch.where(torch.isfinite(m_B), m_B, b)
     m_A, m_B = _rebalance_pair(m_A, m_B)
     _, _, delta = _compose_tail(
-        m_A, m_B, rank, eps, ortho_dtype, ns_substeps, rescale_ortho,
+        m_A,
+        m_B,
+        rank,
+        eps,
+        ortho_dtype,
+        ns_substeps,
+        rescale_ortho,
     )
     return m_A, m_B, delta
 
@@ -669,7 +700,7 @@ def _bilatmuon_plain_core(
     g: torch.Tensor,
     poly: torch.Tensor,
     quantize_grad: bool,
-) -> Tuple[torch.Tensor, torch.Tensor]:
+) -> tuple[torch.Tensor, torch.Tensor]:
     """1D/0D fallback: plain poly-beta momentum (the update is the momentum)."""
     if quantize_grad:
         g = _stoch_round_fp32(g)
@@ -790,13 +821,13 @@ class BilatMuon(Optimizer):
         params,
         lr: float = 1e-2,
         mode: str = "full",
-        betas: Tuple[float, float] = (0.9, 0.99),
+        betas: tuple[float, float] = (0.9, 0.99),
         weight_decay: float = 0.0,
-        rank: Optional[int] = None,
+        rank: int | None = None,
         factorization: str = "als",
         rsvd_oversample: int = 8,
         rsvd_power: int = 1,
-        split: Tuple[float, float] = (0.5, 0.5),
+        split: tuple[float, float] = (0.5, 0.5),
         ns_substeps: int = 2,
         rescale_ortho: bool = True,
         cautious_update: bool = True,
@@ -811,24 +842,25 @@ class BilatMuon(Optimizer):
         compile_step: bool = True,
         **kwargs,
     ):
-        if not 0.0 <= lr:
+        if not lr >= 0.0:
             raise ValueError(f"Invalid lr: {lr}")
         if mode not in ("full", "factored"):
             raise ValueError(f"Invalid mode: {mode}")
         if factorization not in ("svd", "rsvd", "als"):
             raise ValueError(f"Invalid factorization: {factorization}")
         if rsvd_oversample < 1 or rsvd_power < 0:
-            raise ValueError(
-                f"Invalid rsvd_oversample/rsvd_power: {rsvd_oversample}, {rsvd_power}")
+            raise ValueError(f"Invalid rsvd_oversample/rsvd_power: {rsvd_oversample}, {rsvd_power}")
         if not (0.0 <= betas[0] < 1.0 and 0.0 <= betas[1] < 1.0):
             raise ValueError(f"Invalid betas: {betas}")
-        if not 0.0 <= weight_decay:
+        if not weight_decay >= 0.0:
             raise ValueError(f"Invalid weight_decay: {weight_decay}")
         if rank is not None and rank < 1:
             raise ValueError(f"Invalid rank: {rank}")
-        if len(split) != 2 or not (0.0 <= split[0] <= 1.0
-                                   and 0.0 <= split[1] <= 1.0
-                                   and abs(split[0] + split[1] - 1.0) < 1e-6):
+        if len(split) != 2 or not (
+            0.0 <= split[0] <= 1.0
+            and 0.0 <= split[1] <= 1.0
+            and abs(split[0] + split[1] - 1.0) < 1e-6
+        ):
             raise ValueError(f"Invalid split: {split} (need p, q with p+q=1)")
         if ns_substeps < 1:
             raise ValueError(f"Invalid ns_substeps: {ns_substeps}")
@@ -860,8 +892,8 @@ class BilatMuon(Optimizer):
             compile_step=compile_step,
         )
         super().__init__(params, defaults)
-        self._compiled: Dict[tuple, callable] = {}
-        self._omegas: Dict[tuple, torch.Tensor] = {}
+        self._compiled: dict[tuple, callable] = {}
+        self._omegas: dict[tuple, torch.Tensor] = {}
 
     def _init_state(self, p: torch.Tensor, group: dict) -> None:
         state = self.state[p]
@@ -877,10 +909,8 @@ class BilatMuon(Optimizer):
             if group["mode"] == "full":
                 state["M"] = torch.zeros((m, n), dtype=dtype, device=p.device)
                 if group["factorization"] == "als":
-                    state["w_A"] = torch.zeros((m, r), dtype=dtype,
-                                               device=p.device)
-                    state["w_B"] = torch.zeros((r, n), dtype=dtype,
-                                               device=p.device)
+                    state["w_A"] = torch.zeros((m, r), dtype=dtype, device=p.device)
+                    state["w_B"] = torch.zeros((r, n), dtype=dtype, device=p.device)
             else:
                 state["m_A"] = torch.zeros((m, r), dtype=dtype, device=p.device)
                 state["m_B"] = torch.zeros((r, n), dtype=dtype, device=p.device)
@@ -899,7 +929,7 @@ class BilatMuon(Optimizer):
                 ("plain",): _bilatmuon_plain_core,
             }[fn_key]
             try:
-                torch.set_float32_matmul_precision('high')
+                torch.set_float32_matmul_precision("high")
                 core = torch.compile(fn, mode="default")
             except Exception:
                 core = fn
@@ -935,9 +965,18 @@ class BilatMuon(Optimizer):
             ortho_dtype = group["ortho_dtype"]
             compile_step = group["compile_step"]
             state_dtype = torch.bfloat16 if stochastic_bf16 else torch.float32
-            static_key = (quantize_grad, eps, ortho_dtype, als_eps,
-                          ns_substeps, rescale_ortho, p_s, q_s,
-                          rsvd_oversample, rsvd_power)
+            static_key = (
+                quantize_grad,
+                eps,
+                ortho_dtype,
+                als_eps,
+                ns_substeps,
+                rescale_ortho,
+                p_s,
+                q_s,
+                rsvd_oversample,
+                rsvd_power,
+            )
             for p in group["params"]:
                 g = p.grad
                 if g is None:
@@ -956,16 +995,14 @@ class BilatMuon(Optimizer):
                 if not torch.isfinite(g2).all():
                     continue
                 if p.ndim <= 1:
-                    poly = torch.full((), _poly_beta(betas[0], step_t),
-                                      dtype=torch.float32, device=p.device)
+                    poly = torch.full(
+                        (), _poly_beta(betas[0], step_t), dtype=torch.float32, device=p.device
+                    )
                     if compile_step:
-                        core = self._get_core(
-                            ("plain", ("plain", g2.numel()) + static_key)
-                        )
+                        core = self._get_core(("plain", ("plain", g2.numel()) + static_key))
                     else:
                         core = _bilatmuon_plain_core
-                    m_new, delta = core(state["m"].float(), g2, poly,
-                                        quantize_grad)
+                    m_new, delta = core(state["m"].float(), g2, poly, quantize_grad)
                     if state_dtype == torch.bfloat16:
                         copy_stochastic_(state["m"], m_new)
                     else:
@@ -981,57 +1018,85 @@ class BilatMuon(Optimizer):
                     # approximate factorization.
                     use_svd = factorization == "svd"
                     use_rsvd = False
-                    if factorization == "rsvd":
+                    if factorization == "rsvd" or factorization == "als" and step_t == 1:
                         use_rsvd = r < r_full
                         use_svd = not use_rsvd
-                    elif factorization == "als" and step_t == 1:
-                        use_rsvd = r < r_full
-                        use_svd = not use_rsvd
-                    key = (mode,
-                           "rsvd" if use_rsvd else ("svd" if use_svd else "als"))
-                    step_t_t = torch.tensor(step_t, dtype=torch.int64,
-                                            device=p.device)
+                    key = (mode, "rsvd" if use_rsvd else ("svd" if use_svd else "als"))
+                    step_t_t = torch.tensor(step_t, dtype=torch.int64, device=p.device)
                     omega = None
                     if use_rsvd:
                         k = min(r + rsvd_oversample, m, n)
                         omega = self._omegas.get((n, k))
                         if omega is None:
                             gen = torch.Generator(device=p.device).manual_seed(0)
-                            omega = torch.randn(n, k, dtype=torch.float32,
-                                                device=p.device, generator=gen)
+                            omega = torch.randn(
+                                n, k, dtype=torch.float32, device=p.device, generator=gen
+                            )
                             self._omegas[(n, k)] = omega
                     if compile_step:
-                        core = self._get_core(
-                            key + (m, n, r) + static_key
-                        )
+                        core = self._get_core(key + (m, n, r) + static_key)
                     else:
                         core = _RAW_CORES[key]
                     if mode == "full":
-                        poly = torch.full((), _poly_beta(betas[0], step_t),
-                                          dtype=torch.float32, device=p.device)
+                        poly = torch.full(
+                            (), _poly_beta(betas[0], step_t), dtype=torch.float32, device=p.device
+                        )
                         if use_svd:
                             M_new, w_A_new, w_B_new, delta = _run_core(
-                                core, key,
-                                state["M"].float(), g2, poly, r, p_s, q_s,
-                                quantize_grad, eps, ortho_dtype, ns_substeps,
-                                rescale_ortho, step_t_t,
+                                core,
+                                key,
+                                state["M"].float(),
+                                g2,
+                                poly,
+                                r,
+                                p_s,
+                                q_s,
+                                quantize_grad,
+                                eps,
+                                ortho_dtype,
+                                ns_substeps,
+                                rescale_ortho,
+                                step_t_t,
                             )
                         elif use_rsvd:
                             M_new, w_A_new, w_B_new, delta = _run_core(
-                                core, key,
-                                state["M"].float(), g2, omega, poly, r, p_s,
-                                q_s, quantize_grad, eps, ortho_dtype,
-                                ns_substeps, rescale_ortho, step_t_t,
-                                rsvd_oversample, rsvd_power,
+                                core,
+                                key,
+                                state["M"].float(),
+                                g2,
+                                omega,
+                                poly,
+                                r,
+                                p_s,
+                                q_s,
+                                quantize_grad,
+                                eps,
+                                ortho_dtype,
+                                ns_substeps,
+                                rescale_ortho,
+                                step_t_t,
+                                rsvd_oversample,
+                                rsvd_power,
                             )
                         else:
                             M_new, w_A_new, w_B_new, delta = _run_core(
-                                core, key,
-                                state["M"].float(), g2,
-                                state["w_A"].float(), state["w_B"].float(),
-                                poly, r, p_s, q_s, quantize_grad, eps,
-                                ortho_dtype, ns_substeps, rescale_ortho,
-                                als_eps, step_t_t,
+                                core,
+                                key,
+                                state["M"].float(),
+                                g2,
+                                state["w_A"].float(),
+                                state["w_B"].float(),
+                                poly,
+                                r,
+                                p_s,
+                                q_s,
+                                quantize_grad,
+                                eps,
+                                ortho_dtype,
+                                ns_substeps,
+                                rescale_ortho,
+                                als_eps,
+                                step_t_t,
                             )
                         if state_dtype == torch.bfloat16:
                             copy_stochastic_(state["M"], M_new)
@@ -1045,36 +1110,74 @@ class BilatMuon(Optimizer):
                                 state["w_A"].copy_(w_A_new)
                                 state["w_B"].copy_(w_B_new)
                     else:
-                        poly_A = torch.full((), _poly_beta(betas[0], step_t),
-                                            dtype=torch.float32,
-                                            device=p.device)
-                        poly_B = torch.full((), _poly_beta(betas[1], step_t),
-                                            dtype=torch.float32,
-                                            device=p.device)
+                        poly_A = torch.full(
+                            (), _poly_beta(betas[0], step_t), dtype=torch.float32, device=p.device
+                        )
+                        poly_B = torch.full(
+                            (), _poly_beta(betas[1], step_t), dtype=torch.float32, device=p.device
+                        )
                         if use_svd:
                             m_A_new, m_B_new, delta = _run_core(
-                                core, key,
-                                state["m_A"].float(), state["m_B"].float(),
-                                g2, poly_A, poly_B, r, p_s, q_s,
-                                quantize_grad, eps, ortho_dtype, ns_substeps,
-                                rescale_ortho, step_t_t, als_eps,
+                                core,
+                                key,
+                                state["m_A"].float(),
+                                state["m_B"].float(),
+                                g2,
+                                poly_A,
+                                poly_B,
+                                r,
+                                p_s,
+                                q_s,
+                                quantize_grad,
+                                eps,
+                                ortho_dtype,
+                                ns_substeps,
+                                rescale_ortho,
+                                step_t_t,
+                                als_eps,
                             )
                         elif use_rsvd:
                             m_A_new, m_B_new, delta = _run_core(
-                                core, key,
-                                state["m_A"].float(), state["m_B"].float(),
-                                g2, omega, poly_A, poly_B, r, p_s, q_s,
-                                quantize_grad, eps, ortho_dtype, ns_substeps,
-                                rescale_ortho, step_t_t, rsvd_oversample,
-                                rsvd_power, als_eps,
+                                core,
+                                key,
+                                state["m_A"].float(),
+                                state["m_B"].float(),
+                                g2,
+                                omega,
+                                poly_A,
+                                poly_B,
+                                r,
+                                p_s,
+                                q_s,
+                                quantize_grad,
+                                eps,
+                                ortho_dtype,
+                                ns_substeps,
+                                rescale_ortho,
+                                step_t_t,
+                                rsvd_oversample,
+                                rsvd_power,
+                                als_eps,
                             )
                         else:
                             m_A_new, m_B_new, delta = _run_core(
-                                core, key,
-                                state["m_A"].float(), state["m_B"].float(),
-                                g2, poly_A, poly_B, r, p_s, q_s,
-                                quantize_grad, eps, ortho_dtype, ns_substeps,
-                                rescale_ortho, step_t_t, als_eps,
+                                core,
+                                key,
+                                state["m_A"].float(),
+                                state["m_B"].float(),
+                                g2,
+                                poly_A,
+                                poly_B,
+                                r,
+                                p_s,
+                                q_s,
+                                quantize_grad,
+                                eps,
+                                ortho_dtype,
+                                ns_substeps,
+                                rescale_ortho,
+                                step_t_t,
+                                als_eps,
                             )
                         if state_dtype == torch.bfloat16:
                             copy_stochastic_(state["m_A"], m_A_new)
@@ -1083,15 +1186,16 @@ class BilatMuon(Optimizer):
                             state["m_A"].copy_(m_A_new)
                             state["m_B"].copy_(m_B_new)
                 delta = delta.reshape_as(p)
-                delta = torch.where(torch.isfinite(delta), delta,
-                                    torch.zeros_like(delta))
+                delta = torch.where(torch.isfinite(delta), delta, torch.zeros_like(delta))
                 if cautious_update:
                     delta = g.sign() * delta.abs()
                 if wd != 0.0:
                     if cautious_wd:
-                        s = torch.where(p.sign() == delta.sign(),
-                                        torch.ones_like(delta),
-                                        -torch.ones_like(delta))
+                        s = torch.where(
+                            p.sign() == delta.sign(),
+                            torch.ones_like(delta),
+                            -torch.ones_like(delta),
+                        )
                         decay = wd * s * p
                     else:
                         decay = wd * p

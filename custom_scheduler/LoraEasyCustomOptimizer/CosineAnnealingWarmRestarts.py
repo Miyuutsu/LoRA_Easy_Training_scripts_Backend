@@ -1,14 +1,10 @@
-from functools import wraps
 import math
-from torch.optim.lr_scheduler import LRScheduler
-from torch.optim.optimizer import Optimizer
 from functools import wraps
 from weakref import ref
-from torch import Tensor
-from typing import (
-    List,
-)
 
+from torch import Tensor
+from torch.optim.lr_scheduler import LRScheduler
+from torch.optim.optimizer import Optimizer
 
 
 # optimizer, cycle multiplier, and gamma are constant so they should be passed in no matter what
@@ -40,9 +36,7 @@ class CosineAnnealingWarmRestarts(LRScheduler):
                 )
             self.setup_optimizer(warmup_steps, first_cycle_max_steps, min_lr)
         self.validate_optimizer()
-        self.base_lrs: List[float] = [
-            group["initial_lr"] for group in optimizer.param_groups
-        ]
+        self.base_lrs: list[float] = [group["initial_lr"] for group in optimizer.param_groups]
 
         def with_counter(method):
             if getattr(method, "_with_counter", False):
@@ -129,7 +123,9 @@ class CosineAnnealingWarmRestarts(LRScheduler):
         group["current_cycle_step"] -= group["current_cycle_max_steps"]
         group["current_cycle"] += 1
         group["current_cycle_max_steps"] = (
-            round((group["current_cycle_max_steps"] - group["warmup_steps"]) * self.cycle_multiplier)
+            round(
+                (group["current_cycle_max_steps"] - group["warmup_steps"]) * self.cycle_multiplier
+            )
             + group["warmup_steps"]
         )
         group["current_max_lr"] = group["initial_lr"] * (self.gamma ** group["current_cycle"])
@@ -144,7 +140,9 @@ class CosineAnnealingWarmRestarts(LRScheduler):
                 continue
             lr_range = group["current_max_lr"] - group["min_lr"]
             if group["current_cycle_step"] < group["warmup_steps"]:
-                lrs.append(lr_range * group["current_cycle_step"] / group["warmup_steps"] + group["min_lr"])
+                lrs.append(
+                    lr_range * group["current_cycle_step"] / group["warmup_steps"] + group["min_lr"]
+                )
                 continue
             normalized_step = group["current_cycle_step"] - group["warmup_steps"]
             normalized_max_steps = group["current_cycle_max_steps"] - group["warmup_steps"]

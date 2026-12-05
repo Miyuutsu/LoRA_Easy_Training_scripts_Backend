@@ -68,11 +68,9 @@ optimizer files.
 """
 
 import math
-from typing import Dict, Optional, Tuple
 
 import torch
 from torch.optim import Optimizer
-
 
 GRAM_NEWTON_SCHULZ_2STEP_COEFFS = [
     (1.4897216394163149, -0.5798724169434551, 0.0831346315615072),
@@ -92,7 +90,7 @@ def _poly_beta(polybeta: float, step: int) -> float:
     """Poly-beta debiased EMA weight: 0 at step <= 1, asymptotes to polybeta."""
     if step <= 1:
         return 0.0
-    beta_pow = polybeta ** step
+    beta_pow = polybeta**step
     return (beta_pow - polybeta) / (beta_pow - 1.0)
 
 
@@ -116,7 +114,7 @@ def _power_lambda_max(C: torch.Tensor, iters: int = 6) -> torch.Tensor:
 def _rebalance_pair(
     a: torch.Tensor,
     b: torch.Tensor,
-) -> Tuple[torch.Tensor, torch.Tensor]:
+) -> tuple[torch.Tensor, torch.Tensor]:
     r"""Norm-rebalance the pair so ||a||_F == ||b||_F (NaN-safe).
 
     The composed product and cross-Gramian are invariant under the
@@ -209,7 +207,7 @@ def _rns_pair_fused(
     ns_substeps: int,
     eps: float,
     ortho_dtype: torch.dtype,
-) -> Tuple[torch.Tensor, torch.Tensor]:
+) -> tuple[torch.Tensor, torch.Tensor]:
     """Randomized Newton-Schulz factorization M = A B, all matmul.
 
     The alternative to the SVD/rsvd split: sketch Y = M Omega, concentrate with
@@ -238,7 +236,7 @@ def _bns_fused(
     ns_substeps: int,
     eps: float,
     ortho_dtype: torch.dtype,
-) -> Tuple[torch.Tensor, torch.Tensor]:
+) -> tuple[torch.Tensor, torch.Tensor]:
     """Mutual Newton-Schulz (AOL-Gram folded), branchless.
 
     Identical to ``bilateral_newton_schulz`` with fold=True, including the
@@ -283,7 +281,7 @@ def _compose_tail_fused(
     ortho_dtype: torch.dtype,
     ns_substeps: int,
     rescale_ortho: bool,
-) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Mutual NS -> compose -> scale -> rebalance -> finite guard, branchless.
 
     Same semantics as ``_compose_tail``; the degenerate-product guard
@@ -298,8 +296,7 @@ def _compose_tail_fused(
     denom = delta.norm()
     thresh = 1e-10 * (u_hat.norm() * v_hat.norm()).clamp_min(1e-30)
     target = pre_norm if rescale_ortho else math.sqrt(rank)
-    scale = torch.where(denom > thresh, target / denom.clamp_min(1e-30),
-                        torch.ones_like(denom))
+    scale = torch.where(denom > thresh, target / denom.clamp_min(1e-30), torch.ones_like(denom))
     delta = delta * scale
     return (
         torch.where(torch.isfinite(u_hat), u_hat, torch.zeros_like(u_hat)),
@@ -315,7 +312,7 @@ def _compose_single_fused(
     ortho_dtype: torch.dtype,
     ns_substeps: int,
     rescale_ortho: bool,
-) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Full-rank one-sided compose: NS on the momentum -> scale -> finite guard.
 
     The degenerate limit of the bilateral scheme (the mutual NS with the
@@ -327,8 +324,7 @@ def _compose_single_fused(
     denom = u_hat.norm()
     thresh = 1e-10 * u_hat.norm().clamp_min(1e-30)
     target = pre_norm if rescale_ortho else math.sqrt(rank)
-    scale = torch.where(denom > thresh, target / denom.clamp_min(1e-30),
-                        torch.ones_like(denom))
+    scale = torch.where(denom > thresh, target / denom.clamp_min(1e-30), torch.ones_like(denom))
     delta = u_hat * scale
     return (
         torch.where(torch.isfinite(u_hat), u_hat, torch.zeros_like(u_hat)),
@@ -359,8 +355,9 @@ def _finalize(
     if wd != 0.0:
         p2 = p.reshape(g.shape)
         if cautious_wd:
-            s = torch.where(p2.sign() == delta.sign(),
-                            torch.ones_like(delta), -torch.ones_like(delta))
+            s = torch.where(
+                p2.sign() == delta.sign(), torch.ones_like(delta), -torch.ones_like(delta)
+            )
             decay = wd * s * p2
         else:
             decay = wd * p2
@@ -377,8 +374,7 @@ def _write_state(buf: torch.Tensor, x: torch.Tensor, stochastic_bf16: bool) -> N
     """
     if stochastic_bf16:
         r = torch.randint_like(x, dtype=torch.int32, low=0, high=(1 << 16))
-        y = (r + x.view(dtype=torch.int32)).bitwise_and_(-65536).view(
-            dtype=torch.float32)
+        y = (r + x.view(dtype=torch.int32)).bitwise_and_(-65536).view(dtype=torch.float32)
         buf.copy_(y.to(dtype=torch.bfloat16))
     else:
         buf.copy_(x)
@@ -417,7 +413,7 @@ def _fused_bilat(
     lr: torch.Tensor,
     wd: float,
     poly: torch.Tensor,
-    omega: Optional[torch.Tensor],
+    omega: torch.Tensor | None,
     rank: int,
     quantize_grad: bool,
     eps: float,
@@ -443,13 +439,14 @@ def _fused_bilat(
         M = M_buf.float() * poly + (1.0 - poly) * g
         M = torch.where(torch.isfinite(M), M, g)
         if use_rns:
-            A, B = _rns_pair_fused(M, rank, omega, oversample, power,
-                                   ns_substeps, eps, ortho_dtype)
+            A, B = _rns_pair_fused(M, rank, omega, oversample, power, ns_substeps, eps, ortho_dtype)
             u_hat, v_hat, delta = _compose_tail_fused(
-                A, B, rank, eps, ortho_dtype, ns_substeps, rescale_ortho)
+                A, B, rank, eps, ortho_dtype, ns_substeps, rescale_ortho
+            )
         else:
             u_hat, v_hat, delta = _compose_single_fused(
-                M, rank, eps, ortho_dtype, ns_substeps, rescale_ortho)
+                M, rank, eps, ortho_dtype, ns_substeps, rescale_ortho
+            )
         _finalize(delta, g, p, lr, wd, cautious_update, cautious_wd)
         _write_state(M_buf, M, stochastic_bf16)
 
@@ -532,9 +529,9 @@ class BilatMuonNS(Optimizer):
         self,
         params,
         lr: float = 1e-2,
-        betas: Tuple[float, float] = (0.99, 0.99),
+        betas: tuple[float, float] = (0.99, 0.99),
         weight_decay: float = 0.0,
-        rank: Optional[int] = 64,
+        rank: int | None = 64,
         oversample: int = 8,
         power: int = 1,
         ns_substeps: int = 4,
@@ -552,17 +549,16 @@ class BilatMuonNS(Optimizer):
         fullgraph: bool = False,
         **kwargs,
     ):
-        if not 0.0 <= lr:
+        if not lr >= 0.0:
             raise ValueError(f"Invalid lr: {lr}")
         if not (0.0 <= betas[0] < 1.0 and 0.0 <= betas[1] < 1.0):
             raise ValueError(f"Invalid betas: {betas}")
-        if not 0.0 <= weight_decay:
+        if not weight_decay >= 0.0:
             raise ValueError(f"Invalid weight_decay: {weight_decay}")
         if rank is not None and rank < 1:
             raise ValueError(f"Invalid rank: {rank}")
         if oversample < 1 or power < 0:
-            raise ValueError(
-                f"Invalid oversample/power: {oversample}, {power}")
+            raise ValueError(f"Invalid oversample/power: {oversample}, {power}")
         if ns_substeps < 1:
             raise ValueError(f"Invalid ns_substeps: {ns_substeps}")
         if precondition not in ("none", "sinkhorn", "rms"):
@@ -593,10 +589,10 @@ class BilatMuonNS(Optimizer):
             fullgraph=fullgraph,
         )
         super().__init__(params, defaults)
-        self._compiled: Dict[tuple, callable] = {}
-        self._omegas: Dict[tuple, torch.Tensor] = {}
-        self._scalars: Dict[str, tuple] = {}
-        self._polys: Dict[tuple, tuple] = {}
+        self._compiled: dict[tuple, callable] = {}
+        self._omegas: dict[tuple, torch.Tensor] = {}
+        self._scalars: dict[str, tuple] = {}
+        self._polys: dict[tuple, tuple] = {}
         self._precision_set = False
 
     def _scalar(self, key: str, value: float, device: torch.device) -> torch.Tensor:
@@ -617,14 +613,13 @@ class BilatMuonNS(Optimizer):
         entry = self._polys.get((device, beta))
         if entry is not None and entry[0] == step:
             return entry[1]
-        t = torch.full((), _poly_beta(beta, step), dtype=torch.float32,
-                       device=device)
+        t = torch.full((), _poly_beta(beta, step), dtype=torch.float32, device=device)
         self._polys[(device, beta)] = (step, t)
         return t
 
     def _set_precision(self) -> None:
         try:
-            torch.set_float32_matmul_precision('high')
+            torch.set_float32_matmul_precision("high")
         except Exception:
             pass
 
@@ -712,8 +707,7 @@ class BilatMuonNS(Optimizer):
                 if g is None:
                     continue
                 if g.is_sparse:
-                    raise RuntimeError(
-                        "BilatMuonNS does not support sparse gradients")
+                    raise RuntimeError("BilatMuonNS does not support sparse gradients")
                 if not g.is_contiguous():
                     g = g.contiguous()
                 state = self.state[p]
@@ -726,14 +720,33 @@ class BilatMuonNS(Optimizer):
                 if p.ndim <= 1:
                     g2 = g.reshape(1, g.numel())
                     poly = self._poly(betas[0], step_t, p.device)
-                    baked = (quantize_grad, cautious_update,
-                             cautious_wd, stochastic_bf16, precondition,
-                             sinkhorn_iters, eps, wd)
+                    baked = (
+                        quantize_grad,
+                        cautious_update,
+                        cautious_wd,
+                        stochastic_bf16,
+                        precondition,
+                        sinkhorn_iters,
+                        eps,
+                        wd,
+                    )
                     key = ("plain", g2.numel()) + baked
                     fn = _fused_plain
-                    args = (p, state["m"], g2, lr_t, wd, poly,
-                            quantize_grad, cautious_update, cautious_wd,
-                            stochastic_bf16, precondition, sinkhorn_iters, eps)
+                    args = (
+                        p,
+                        state["m"],
+                        g2,
+                        lr_t,
+                        wd,
+                        poly,
+                        quantize_grad,
+                        cautious_update,
+                        cautious_wd,
+                        stochastic_bf16,
+                        precondition,
+                        sinkhorn_iters,
+                        eps,
+                    )
                 else:
                     m = g.shape[0]
                     n = g.numel() // m
@@ -752,22 +765,53 @@ class BilatMuonNS(Optimizer):
                         omega = self._omegas.get((n, k))
                         if omega is None:
                             gen = torch.Generator(device=p.device).manual_seed(0)
-                            omega = torch.randn(n, k, dtype=torch.float32,
-                                                device=p.device, generator=gen)
+                            omega = torch.randn(
+                                n, k, dtype=torch.float32, device=p.device, generator=gen
+                            )
                             self._omegas[(n, k)] = omega
                     poly = self._poly(betas[0], step_t, p.device)
-                    baked = (eff_rank, use_rns, quantize_grad, eps,
-                             ortho_dtype, ns_substeps, rescale_ortho,
-                             cautious_update, cautious_wd, stochastic_bf16,
-                             precondition, sinkhorn_iters, oversample,
-                             power, wd)
+                    baked = (
+                        eff_rank,
+                        use_rns,
+                        quantize_grad,
+                        eps,
+                        ortho_dtype,
+                        ns_substeps,
+                        rescale_ortho,
+                        cautious_update,
+                        cautious_wd,
+                        stochastic_bf16,
+                        precondition,
+                        sinkhorn_iters,
+                        oversample,
+                        power,
+                        wd,
+                    )
                     key = ("bilat", m, n) + baked
                     fn = _fused_bilat
-                    args = (p, state["M"], g2, lr_t, wd, poly, omega,
-                            eff_rank, quantize_grad, eps, ortho_dtype,
-                            ns_substeps, rescale_ortho, cautious_update,
-                            cautious_wd, stochastic_bf16, precondition,
-                            sinkhorn_iters, oversample, power, use_rns)
+                    args = (
+                        p,
+                        state["M"],
+                        g2,
+                        lr_t,
+                        wd,
+                        poly,
+                        omega,
+                        eff_rank,
+                        quantize_grad,
+                        eps,
+                        ortho_dtype,
+                        ns_substeps,
+                        rescale_ortho,
+                        cautious_update,
+                        cautious_wd,
+                        stochastic_bf16,
+                        precondition,
+                        sinkhorn_iters,
+                        oversample,
+                        power,
+                        use_rns,
+                    )
                 if compile_step:
                     self._run(key, fn, args, compile_mode, fullgraph)
                 else:

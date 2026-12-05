@@ -54,7 +54,6 @@ non-factorized path). 1D/0D tensors always use the plain path.
 """
 
 import math
-from typing import Optional, Tuple
 
 import torch
 from torch.optim import Optimizer
@@ -149,10 +148,10 @@ def gram_newton_schulz_2step(
     return out.to(M.dtype)
 
 
-def _factor_dims(size: int) -> Tuple[int, int]:
+def _factor_dims(size: int) -> tuple[int, int]:
     """Split ``size`` into (a, b) with a*b == size and a closest to sqrt(size)."""
     best = 1
-    for i in range(1, int(size ** 0.5) + 1):
+    for i in range(1, int(size**0.5) + 1):
         if size % i == 0:
             best = i
     return best, size // best
@@ -162,7 +161,7 @@ def _poly_beta(polybeta: float, step: int) -> float:
     """Poly-beta debiased EMA weight: 0 at step <= 1, asymptotes to polybeta."""
     if step <= 1:
         return 0.0
-    beta_pow = polybeta ** step
+    beta_pow = polybeta**step
     return (beta_pow - polybeta) / (beta_pow - 1.0)
 
 
@@ -222,7 +221,7 @@ class LoFac(Optimizer):
         polybeta: float = 0.99999,
         rank: int = 8,
         factorization: str = "lokr",
-        lokr_dims: Optional[Tuple[int, int]] = None,
+        lokr_dims: tuple[int, int] | None = None,
         weight_decay: float = 0.0,
         orthogonalize: bool = True,
         rescale_ortho: bool = True,
@@ -243,8 +242,7 @@ class LoFac(Optimizer):
             raise ValueError(f"Invalid rank: {rank}")
         if factorization not in ("lora", "loha", "lokr"):
             raise ValueError(
-                f"Invalid factorization: {factorization}. "
-                "Must be one of: 'lora', 'loha', 'lokr'"
+                f"Invalid factorization: {factorization}. Must be one of: 'lora', 'loha', 'lokr'"
             )
         if lokr_dims is not None:
             if len(lokr_dims) != 2 or lokr_dims[0] < 1 or lokr_dims[1] < 1:
@@ -277,23 +275,30 @@ class LoFac(Optimizer):
 
         if self._compile_step:
             try:
-                torch._dynamo.config.recompile_limit = max(
-                    torch._dynamo.config.recompile_limit, 64
-                )
+                torch._dynamo.config.recompile_limit = max(torch._dynamo.config.recompile_limit, 64)
                 self._compiled_lora = torch.compile(
-                    self._core_lora, fullgraph=True, dynamic=False,
+                    self._core_lora,
+                    fullgraph=True,
+                    dynamic=False,
                 )
                 self._compiled_loha = torch.compile(
-                    self._core_loha, fullgraph=True, dynamic=False,
+                    self._core_loha,
+                    fullgraph=True,
+                    dynamic=False,
                 )
                 self._compiled_lokr = torch.compile(
-                    self._core_lokr, fullgraph=True, dynamic=False,
+                    self._core_lokr,
+                    fullgraph=True,
+                    dynamic=False,
                 )
                 self._compiled_plain = torch.compile(
-                    self._core_plain, fullgraph=True, dynamic=False,
+                    self._core_plain,
+                    fullgraph=True,
+                    dynamic=False,
                 )
             except Exception as e:
                 import logging
+
                 logging.warning(
                     f"torch.compile failed to initialize: {e}. Falling back to uncompiled step."
                 )
@@ -313,8 +318,8 @@ class LoFac(Optimizer):
         n: int,
         factorization: str,
         rank: int,
-        lokr_dims: Optional[Tuple[int, int]],
-    ) -> Tuple[str, Optional[Tuple[Tuple[int, int], Tuple[int, int]]]]:
+        lokr_dims: tuple[int, int] | None,
+    ) -> tuple[str, tuple[tuple[int, int], tuple[int, int]] | None]:
         """Pick the cheapest mode whose state is smaller than the parameter.
 
         Returns (mode, lokr_dims_or_None). Falls back LoKr -> LoRA -> plain
@@ -328,9 +333,7 @@ class LoFac(Optimizer):
             if lokr_dims is not None:
                 a, c = lokr_dims
                 if m % a != 0 or n % c != 0:
-                    raise ValueError(
-                        f"lokr_dims (a={a}, c={c}) must divide shape ({m}, {n})"
-                    )
+                    raise ValueError(f"lokr_dims (a={a}, c={c}) must divide shape ({m}, {n})")
                 b, d = m // a, n // c
             else:
                 a, b = _factor_dims(m)
@@ -379,9 +382,7 @@ class LoFac(Optimizer):
         state["mode"] = mode
 
         if mode == "plain":
-            state["exp_avg_sq"] = torch.zeros(
-                (m, n), dtype=torch.float32, device=p.device
-            )
+            state["exp_avg_sq"] = torch.zeros((m, n), dtype=torch.float32, device=p.device)
         elif mode == "lora":
             r = min(self.defaults["rank"], m, n)
             state["B"] = torch.randn(m, r, dtype=torch.float32, device=p.device) / math.sqrt(m)
@@ -390,7 +391,9 @@ class LoFac(Optimizer):
             r = min(self.defaults["rank"], m, n)
             for key in ("B1", "A1", "B2", "A2"):
                 rows, cols = (m, r) if key.startswith("B") else (r, n)
-                state[key] = torch.randn(rows, cols, dtype=torch.float32, device=p.device) / math.sqrt(rows)
+                state[key] = torch.randn(
+                    rows, cols, dtype=torch.float32, device=p.device
+                ) / math.sqrt(rows)
         else:  # "lokr"
             (a, c), (b, d) = lokr_dims
             state["A"] = torch.randn(a, c, dtype=torch.float32, device=p.device) / math.sqrt(c)
@@ -476,14 +479,22 @@ class LoFac(Optimizer):
         # A <- (B^T B + eps I)^{-1} B^T T   (least squares in A given B)
         # B <- T A^T (A A^T + eps I)^{-1}   (least squares in B given A)
         A.lerp_(torch.linalg.solve(B.mT @ B + eps * eye, B.mT @ T), w)
-        B.lerp_(
-            torch.linalg.solve((A @ A.mT + eps * eye).mT, A @ T.mT).mT, w
-        )
+        B.lerp_(torch.linalg.solve((A @ A.mT + eps * eye).mT, A @ T.mT).mT, w)
 
         u = g2d / ((B @ A).clamp_min(eps).sqrt() + eps)
         return LoFac._finish(
-            u, g2d, p2d, weight_decay, eps, rms_normalize, orthogonalize,
-            rescale_ortho, ortho_dtype, rms_clip, cautious_update, cautious_wd,
+            u,
+            g2d,
+            p2d,
+            weight_decay,
+            eps,
+            rms_normalize,
+            orthogonalize,
+            rescale_ortho,
+            ortho_dtype,
+            rms_clip,
+            cautious_update,
+            cautious_wd,
         )
 
     @staticmethod
@@ -513,21 +524,27 @@ class LoFac(Optimizer):
         # Alternate: fit pair 1 to T/(B2 A2 + eps), then pair 2 to T/(B1 A1 + eps).
         t1 = T / ((B2 @ A2) + eps)
         A1.lerp_(torch.linalg.solve(B1.mT @ B1 + eps * eye, B1.mT @ t1), w)
-        B1.lerp_(
-            torch.linalg.solve((A1 @ A1.mT + eps * eye).mT, A1 @ t1.mT).mT, w
-        )
+        B1.lerp_(torch.linalg.solve((A1 @ A1.mT + eps * eye).mT, A1 @ t1.mT).mT, w)
 
         t2 = T / ((B1 @ A1) + eps)
         A2.lerp_(torch.linalg.solve(B2.mT @ B2 + eps * eye, B2.mT @ t2), w)
-        B2.lerp_(
-            torch.linalg.solve((A2 @ A2.mT + eps * eye).mT, A2 @ t2.mT).mT, w
-        )
+        B2.lerp_(torch.linalg.solve((A2 @ A2.mT + eps * eye).mT, A2 @ t2.mT).mT, w)
 
         v = ((B1 @ A1) * (B2 @ A2)).clamp_min(eps)
         u = g2d / (v.sqrt() + eps)
         return LoFac._finish(
-            u, g2d, p2d, weight_decay, eps, rms_normalize, orthogonalize,
-            rescale_ortho, ortho_dtype, rms_clip, cautious_update, cautious_wd,
+            u,
+            g2d,
+            p2d,
+            weight_decay,
+            eps,
+            rms_normalize,
+            orthogonalize,
+            rescale_ortho,
+            ortho_dtype,
+            rms_clip,
+            cautious_update,
+            cautious_wd,
         )
 
     @staticmethod
@@ -563,8 +580,18 @@ class LoFac(Optimizer):
 
         u = g2d / (torch.kron(A, B).clamp_min(eps).sqrt() + eps)
         return LoFac._finish(
-            u, g2d, p2d, weight_decay, eps, rms_normalize, orthogonalize,
-            rescale_ortho, ortho_dtype, rms_clip, cautious_update, cautious_wd,
+            u,
+            g2d,
+            p2d,
+            weight_decay,
+            eps,
+            rms_normalize,
+            orthogonalize,
+            rescale_ortho,
+            ortho_dtype,
+            rms_clip,
+            cautious_update,
+            cautious_wd,
         )
 
     @staticmethod
@@ -592,8 +619,18 @@ class LoFac(Optimizer):
         exp_avg_sq.lerp_(g2d.pow(2), w)
         u = g2d / (exp_avg_sq.clamp_min(eps).sqrt() + eps)
         return LoFac._finish(
-            u, g2d, p2d, weight_decay, eps, rms_normalize, orthogonalize,
-            rescale_ortho, ortho_dtype, rms_clip, cautious_update, cautious_wd,
+            u,
+            g2d,
+            p2d,
+            weight_decay,
+            eps,
+            rms_normalize,
+            orthogonalize,
+            rescale_ortho,
+            ortho_dtype,
+            rms_clip,
+            cautious_update,
+            cautious_wd,
         )
 
     @torch.no_grad()
@@ -631,18 +668,25 @@ class LoFac(Optimizer):
                 if grad.dtype in (torch.bfloat16, torch.float16):
                     grad = grad.float()
                 p_fp32 = (
-                    p.data.float()
-                    if p.dtype in (torch.bfloat16, torch.float16)
-                    else p.data.clone()
+                    p.data.float() if p.dtype in (torch.bfloat16, torch.float16) else p.data.clone()
                 )
 
                 mode = state["mode"]
                 if mode == "plain":
                     update = self._compiled_plain(
-                        _reshape_to_2d(grad), state["exp_avg_sq"],
-                        _reshape_to_2d(p_fp32), state["w_t"], weight_decay, eps,
-                        rms_normalize, orthogonalize, rescale_ortho, ortho_dtype,
-                        rms_clip, cautious_update, cautious_wd,
+                        _reshape_to_2d(grad),
+                        state["exp_avg_sq"],
+                        _reshape_to_2d(p_fp32),
+                        state["w_t"],
+                        weight_decay,
+                        eps,
+                        rms_normalize,
+                        orthogonalize,
+                        rescale_ortho,
+                        ortho_dtype,
+                        rms_clip,
+                        cautious_update,
+                        cautious_wd,
                     )
                     update = update.view_as(p_fp32)
                 else:
@@ -650,23 +694,60 @@ class LoFac(Optimizer):
                     p2d = _reshape_to_2d(p_fp32)
                     if mode == "lora":
                         update = self._compiled_lora(
-                            g2d, state["B"], state["A"], p2d, state["w_t"], weight_decay, eps,
-                            rms_normalize, orthogonalize, rescale_ortho, ortho_dtype,
-                            rms_clip, cautious_update, cautious_wd,
+                            g2d,
+                            state["B"],
+                            state["A"],
+                            p2d,
+                            state["w_t"],
+                            weight_decay,
+                            eps,
+                            rms_normalize,
+                            orthogonalize,
+                            rescale_ortho,
+                            ortho_dtype,
+                            rms_clip,
+                            cautious_update,
+                            cautious_wd,
                         )
                     elif mode == "loha":
                         update = self._compiled_loha(
-                            g2d, state["B1"], state["A1"], state["B2"], state["A2"],
-                            p2d, state["w_t"], weight_decay, eps, rms_normalize, orthogonalize,
-                            rescale_ortho, ortho_dtype, rms_clip, cautious_update,
+                            g2d,
+                            state["B1"],
+                            state["A1"],
+                            state["B2"],
+                            state["A2"],
+                            p2d,
+                            state["w_t"],
+                            weight_decay,
+                            eps,
+                            rms_normalize,
+                            orthogonalize,
+                            rescale_ortho,
+                            ortho_dtype,
+                            rms_clip,
+                            cautious_update,
                             cautious_wd,
                         )
                     else:  # "lokr"
                         update = self._compiled_lokr(
-                            g2d, state["A"], state["B"], state["a"], state["b"],
-                            state["c"], state["d"], p2d, state["w_t"], weight_decay, eps,
-                            rms_normalize, orthogonalize, rescale_ortho, ortho_dtype,
-                            rms_clip, cautious_update, cautious_wd,
+                            g2d,
+                            state["A"],
+                            state["B"],
+                            state["a"],
+                            state["b"],
+                            state["c"],
+                            state["d"],
+                            p2d,
+                            state["w_t"],
+                            weight_decay,
+                            eps,
+                            rms_normalize,
+                            orthogonalize,
+                            rescale_ortho,
+                            ortho_dtype,
+                            rms_clip,
+                            cautious_update,
+                            cautious_wd,
                         )
                     update = update.view_as(p_fp32)
 

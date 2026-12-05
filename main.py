@@ -1,22 +1,23 @@
+import json
+import logging
+import os
+import subprocess
 import sys
+import warnings
+from pathlib import Path
+from threading import Thread
+
+import uvicorn
+from starlette import status
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
-from starlette import status
-import json
-from utils.validation import validate
-from utils.process import process_args, process_dataset_args
-from pathlib import Path
-import subprocess
-from utils.tunnel_service import CloudflaredTunnel, create_tunnel
-import uvicorn
-import os
-from threading import Thread
-import warnings
-import logging
-
 from transformers import CLIPTokenizer
+
+from utils.process import process_args, process_dataset_args
+from utils.tunnel_service import CloudflaredTunnel, create_tunnel
+from utils.validation import validate
 
 warnings.filterwarnings("ignore", category=UserWarning, module="torchao")
 logging.getLogger("torch.distributed.elastic.multiprocessing.redirects").setLevel(logging.ERROR)
@@ -25,7 +26,9 @@ try:
     tokenizer = CLIPTokenizer.from_pretrained("openai/clip-vit-base-patch32")
 except Exception:
     try:
-        tokenizer = CLIPTokenizer.from_pretrained("openai/clip-vit-base-patch32", local_files_only=True)
+        tokenizer = CLIPTokenizer.from_pretrained(
+            "openai/clip-vit-base-patch32", local_files_only=True
+        )
     except Exception:
         logging.getLogger(__name__).warning(
             "Could not load CLIP tokenizer - offline and not cached. Continuing without it."
@@ -142,7 +145,7 @@ async def start_training(request: Request) -> JSONResponse:
     if "colab" in temp and temp["colab"]:
         await kill_tunnel_service()
         await stop_server()
-        return
+        return None
     if app.state.TRAINING_THREAD and app.state.TRAINING_THREAD.poll() is None:
         return JSONResponse(
             {"detail": "Training Already Running"},
@@ -155,7 +158,9 @@ async def start_training(request: Request) -> JSONResponse:
     # Parse accelerate (multi-GPU) settings
     accelerate_enabled = request.query_params.get("accelerate_enabled", "False") == "True"
     accelerate_num_processes = int(request.query_params.get("accelerate_num_processes", "2"))
-    accelerate_main_process_port = int(request.query_params.get("accelerate_main_process_port", "29500"))
+    accelerate_main_process_port = int(
+        request.query_params.get("accelerate_main_process_port", "29500")
+    )
     match [train_type, is_sdxl, is_anima]:
         case ["lora", True, False]:
             app.state.TRAIN_SCRIPT = "sdxl_train_network.py"
@@ -189,7 +194,8 @@ async def start_training(request: Request) -> JSONResponse:
         # Multi-GPU training with accelerate launch
         cmd = [
             python,
-            "-m", "accelerate.commands.launch",
+            "-m",
+            "accelerate.commands.launch",
             f"--num_processes={accelerate_num_processes}",
             f"--main_process_port={accelerate_main_process_port}",
             str(Path(f"sd_scripts/{app.state.TRAIN_SCRIPT}").resolve()),
@@ -213,7 +219,10 @@ async def start_training(request: Request) -> JSONResponse:
     ):
         app.state.TUNNEL.kill_service()
         app.state.TUNNEL = None
-    if "kill_server_on_train_end" in server_config_dict and server_config_dict["kill_server_on_train_end"]:
+    if (
+        "kill_server_on_train_end" in server_config_dict
+        and server_config_dict["kill_server_on_train_end"]
+    ):
         app.state.MONITOR_THREAD = Thread(target=monitor_training_thread, daemon=True)
         app.state.MONITOR_THREAD.start()
     return JSONResponse({"detail": "Training Started", "training": True})
@@ -230,18 +239,21 @@ async def stop_training(request: Request) -> JSONResponse:
         app.state.TRAINING_THREAD.stderr = None
         app.state.TRAINING_THREAD.kill()
         return JSONResponse({"detail": "Training Thread Killed"})
-    else:
-        app.state.TRAINING_THREAD.terminate()
+    app.state.TRAINING_THREAD.terminate()
     return JSONResponse({"detail": "Training Thread Requested to Die"})
 
 
 async def start_resize(request: Request) -> JSONResponse:
     if app.state.TRAINING_THREAD and app.state.TRAINING_THREAD.poll() is None:
-        return JSONResponse({"detail": "Training Already Running"}, status_code=status.HTTP_409_CONFLICT)
+        return JSONResponse(
+            {"detail": "Training Already Running"}, status_code=status.HTTP_409_CONFLICT
+        )
     data = await request.body()
     data: list[str] = json.loads(data)
     python = sys.executable
-    app.state.TRAINING_THREAD = subprocess.Popen([python, f"{Path('utils/resize_lora.py').resolve()}"] + data)
+    app.state.TRAINING_THREAD = subprocess.Popen(
+        [python, f"{Path('utils/resize_lora.py').resolve()}"] + data
+    )
     return JSONResponse({"detail": "Resizing Started"})
 
 

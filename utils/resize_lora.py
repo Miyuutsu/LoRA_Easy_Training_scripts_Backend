@@ -9,17 +9,15 @@ from pathlib import Path
 os.chdir("sd_scripts")
 
 import argparse
-import json
 from math import log10
 
-import torch
-from safetensors.torch import load_file, save_file, safe_open
-from safetensors import safe_open as safe_open_lazy
-from tqdm import tqdm
 import numpy as np
-
-from library import train_util, model_util
+import torch
+from library import model_util, train_util
 from library.utils import setup_logging
+from safetensors import safe_open as safe_open_lazy
+from safetensors.torch import load_file, safe_open, save_file
+from tqdm import tqdm
 
 setup_logging()
 import logging  # noqa: E402
@@ -31,11 +29,7 @@ logger.setLevel(logging.INFO)
 MIN_SV = 1e-6
 
 # Key pattern pairs: (down_suffix, up_suffix)
-DOWN_UP_PAIRS = [
-    ("lora_down", "lora_up"),
-    ("lora_A", "lora_B"),
-    ("down", "up")
-]
+DOWN_UP_PAIRS = [("lora_down", "lora_up"), ("lora_A", "lora_B"), ("down", "up")]
 
 
 def _parse_down_key(key):
@@ -102,7 +96,7 @@ def index_sv_fro(S, target):
 def index_sv_ratio(S, target):
     max_sv = S[0]
     min_sv = max_sv / target
-    index = int(torch.sum(S > min_sv).item()) - 1
+    index = int(torch.sum(min_sv < S).item()) - 1
     index = max(0, min(index, len(S) - 1))
     return index
 
@@ -120,9 +114,7 @@ def extract_conv(weight, lora_rank, dynamic_method, dynamic_param, device, scale
     U = U @ torch.diag(S)
     Vh = Vh[:lora_rank, :]
 
-    param_dict["lora_down"] = Vh.reshape(
-        lora_rank, in_size, kernel_size, kernel_size
-    ).cpu()
+    param_dict["lora_down"] = Vh.reshape(lora_rank, in_size, kernel_size, kernel_size).cpu()
     param_dict["lora_up"] = U.reshape(out_size, lora_rank, 1, 1).cpu()
     del U, S, Vh, weight
     return param_dict
@@ -150,9 +142,9 @@ def extract_linear(weight, lora_rank, dynamic_method, dynamic_param, device, sca
 def merge_conv(lora_down, lora_up, device):
     in_rank, in_size, kernel_size, k_ = lora_down.shape
     out_size, out_rank, _, _ = lora_up.shape
-    assert (
-        in_rank == out_rank and kernel_size == k_
-    ), f"rank {in_rank} {out_rank} or kernel {kernel_size} {k_} mismatch"
+    assert in_rank == out_rank and kernel_size == k_, (
+        f"rank {in_rank} {out_rank} or kernel {kernel_size} {k_} mismatch"
+    )
 
     lora_down = lora_down.to(device)
     lora_up = lora_up.to(device)
@@ -220,19 +212,31 @@ BYTES_IN_MEGABYTE = 1 << 20
 
 # ─── Architecture detection ───────────────────────────────────────────────────
 
+
 def detect_model_type_from_lora(lora_sd):
     """Detect whether a LoRA is for SDXL or Anima based on key patterns."""
     for key in lora_sd:
-        if any(key.startswith(p) for p in (
-            "lora_unet_input_blocks_", "lora_unet_output_blocks_",
-            "lora_unet_middle_block_", "lora_te1_", "lora_te2_",
-        )):
+        if any(
+            key.startswith(p)
+            for p in (
+                "lora_unet_input_blocks_",
+                "lora_unet_output_blocks_",
+                "lora_unet_middle_block_",
+                "lora_te1_",
+                "lora_te2_",
+            )
+        ):
             return "sdxl"
-        if any(key.startswith(p) for p in (
-            "lora_unet_blocks_", "lora_unet_t_embedder_",
-            "lora_unet_final_layer_", "lora_unet_x_embedder_",
-            "lora_te_",
-        )):
+        if any(
+            key.startswith(p)
+            for p in (
+                "lora_unet_blocks_",
+                "lora_unet_t_embedder_",
+                "lora_unet_final_layer_",
+                "lora_unet_x_embedder_",
+                "lora_te_",
+            )
+        ):
             return "anima"
     return "unknown"
 
@@ -297,7 +301,9 @@ def get_sdxl_lora_key(base_key):
     layer_name = base_key.removesuffix(".weight")
 
     if layer_name.startswith(SDXL_UNET_PREFIX):
-        return False, SDXL_LORA_UNET_PREFIX + layer_name.removeprefix(SDXL_UNET_PREFIX).replace(".", "_")
+        return False, SDXL_LORA_UNET_PREFIX + layer_name.removeprefix(SDXL_UNET_PREFIX).replace(
+            ".", "_"
+        )
 
     for te_prefix, lora_te_prefix in zip(SDXL_TE_PREFIXES, SDXL_LORA_TE_PREFIXES):
         if layer_name.startswith(te_prefix):
@@ -307,7 +313,7 @@ def get_sdxl_lora_key(base_key):
                 if "attn_in_proj_weight" in lora_key:
                     base = lora_key.replace("_attn_in_proj_weight", "_self_attn")
                     return True, [f"{base}_{c}_proj" for c in "kqv"]
-                elif lora_key.endswith("_attn_out_proj"):
+                if lora_key.endswith("_attn_out_proj"):
                     lora_key = lora_key.replace("_attn_out_proj", "_self_attn_out_proj")
                 elif "_ln_" in lora_key:
                     lora_key = lora_key.replace("_ln_", "_layer_norm")
@@ -337,6 +343,7 @@ def get_anima_lora_key(base_key, prefix=""):
 
 # ─── Base model checkpoint wrapper ────────────────────────────────────────────
 
+
 class BaseModelCheckpoint:
     """Indexes base model weights by LoRA layer names for scoring during resize.
 
@@ -360,19 +367,21 @@ class BaseModelCheckpoint:
                 logger.warning(
                     "Could not detect Anima module prefix in checkpoint '%s'; "
                     "key mapping may fail. First 5 keys: %s",
-                    path, base_keys[:5],
+                    path,
+                    base_keys[:5],
                 )
                 anima_prefix = ""
             else:
                 logger.info(
                     "Anima checkpoint prefix detected: %r (%d total keys)",
-                    anima_prefix, len(base_keys),
+                    anima_prefix,
+                    len(base_keys),
                 )
             key_mapper = lambda bk, p=anima_prefix: get_anima_lora_key(bk, p)
         else:
             raise ValueError(f"Unknown or undetectable model type: {model_type}")
 
-        self._lora2base = {}   # lora_key -> base_key  or  (base_key, chunk_idx, n_chunks)
+        self._lora2base = {}  # lora_key -> base_key  or  (base_key, chunk_idx, n_chunks)
         self._shapes = {}
         self._norm_cache = {}
 
@@ -431,6 +440,7 @@ class BaseModelCheckpoint:
 
 # ─── Fast SVD via QR ──────────────────────────────────────────────────────────
 
+
 def fast_decompose(up, down):
     """Efficient SVD decomposition of up @ down via QR factorisations."""
     Qu, Ru = torch.linalg.qr(up.flatten(start_dim=1))
@@ -440,6 +450,7 @@ def fast_decompose(up, down):
 
 
 # ─── Decomposed LoRA layer ───────────────────────────────────────────────────
+
 
 class DecomposedLoRALayer:
     """A single LoRA layer decomposed via SVD for scoring-based resizing."""
@@ -497,6 +508,7 @@ class DecomposedLoRALayer:
 
 # ─── Scoring recipe ──────────────────────────────────────────────────────────
 
+
 class ResizeRecipe:
     """Scoring recipe for base-model-aware LoRA resizing.
 
@@ -510,8 +522,12 @@ class ResizeRecipe:
     def __init__(self, recipe_str):
         self.recipe_str = recipe_str
         parsed = {
-            "spn_lora": 0.0, "spn_ckpt": 0.0, "subspace": 0.0,
-            "fro_lora": 0.0, "fro_ckpt": 0.0, "params": 0.0,
+            "spn_lora": 0.0,
+            "spn_ckpt": 0.0,
+            "subspace": 0.0,
+            "fro_lora": 0.0,
+            "fro_ckpt": 0.0,
+            "params": 0.0,
         }
         self.target_size = None
         self.threshold = None
@@ -596,7 +612,10 @@ class ResizeRecipe:
                 threshold = flat_scores[idx].item()
                 logger.info(
                     "Total rank: %d. threshold %.2f: target:%.3fM <= real:%.3fM",
-                    idx + 1, threshold, self.target_size, cum_sizes[idx] / BYTES_IN_MEGABYTE,
+                    idx + 1,
+                    threshold,
+                    self.target_size,
+                    cum_sizes[idx] / BYTES_IN_MEGABYTE,
                 )
             else:
                 threshold = -torch.inf
@@ -612,6 +631,7 @@ class ResizeRecipe:
 
 
 # ─── Base-model-aware resize entry point ──────────────────────────────────────
+
 
 def resize_lora_model_with_base(
     lora_sd,
@@ -679,16 +699,16 @@ def resize_lora_model_with_base(
             U_f, S_f, Vh_f = torch.linalg.svd(full.reshape(out_size, -1), full_matrices=False)
             rank = min(rank, S_f.shape[0])
             S_sqrt = torch.sqrt(S_f[:rank])
-            down = (Vh_f[:rank] * S_sqrt.unsqueeze(1)).reshape(rank, in_size, kernel_size, kernel_size)
+            down = (Vh_f[:rank] * S_sqrt.unsqueeze(1)).reshape(
+                rank, in_size, kernel_size, kernel_size
+            )
             up = (U_f[:, :rank] * S_sqrt).reshape(out_size, rank, 1, 1)
             alpha = float(rank)
 
         dora_scale = lora_sd.get(f"{name}.dora_scale")
 
         if not checkpoint.has_key(name):
-            logger.warning(
-                "LoRA layer %s not found in base model, passing through unchanged", name
-            )
+            logger.warning("LoRA layer %s not found in base model, passing through unchanged", name)
             passthrough_keys.add(name)
             continue
 
@@ -706,7 +726,9 @@ def resize_lora_model_with_base(
     n_passthrough = len(passthrough_keys)
     logger.info(
         "Layer matching: %d/%d scored, %d passed through (no base match)",
-        n_matched, n_total, n_passthrough,
+        n_matched,
+        n_total,
+        n_passthrough,
     )
     if n_passthrough == n_total:
         logger.error(
@@ -726,12 +748,11 @@ def resize_lora_model_with_base(
     )
 
     orig_dims = sum(layer.dim for layer in lora_layers)
-    kept_dims = sum(
-        t.shape[0] for k, t in new_sd.items() if k.endswith(".lora_down.weight")
-    )
+    kept_dims = sum(t.shape[0] for k, t in new_sd.items() if k.endswith(".lora_down.weight"))
     logger.info(
         "Dims: %d → %d (%.1f%% kept, threshold=%.4f)",
-        orig_dims, kept_dims,
+        orig_dims,
+        kept_dims,
         100.0 * kept_dims / orig_dims if orig_dims else 0.0,
         threshold if threshold is not None else float("nan"),
     )
@@ -740,7 +761,11 @@ def resize_lora_model_with_base(
     for name in passthrough_keys:
         for key in lora_sd:
             if key.startswith(name + "."):
-                new_sd[key] = lora_sd[key].to(save_dtype) if lora_sd[key].is_floating_point() else lora_sd[key]
+                new_sd[key] = (
+                    lora_sd[key].to(save_dtype)
+                    if lora_sd[key].is_floating_point()
+                    else lora_sd[key]
+                )
 
     # Determine output network dim
     dims = set()
@@ -810,12 +835,8 @@ def resize_lora_model(
             block_name, weight_suffix, down_part, up_part = parsed
             lora_down_weight = value
             # find corresponding lora_up, optional lora_mid (Tucker), and alpha
-            lora_up_weight = lora_sd.get(
-                f"{block_name}.{up_part}.{weight_suffix}", None
-            )
-            lora_mid_weight = lora_sd.get(
-                f"{block_name}.lora_mid.{weight_suffix}", None
-            )
+            lora_up_weight = lora_sd.get(f"{block_name}.{up_part}.{weight_suffix}", None)
+            lora_mid_weight = lora_sd.get(f"{block_name}.lora_mid.{weight_suffix}", None)
             lora_alpha = lora_sd.get(f"{block_name}.alpha", None)
 
             if lora_up_weight is None:
@@ -830,11 +851,7 @@ def resize_lora_model(
 
             has_mid = lora_mid_weight is not None
             conv2d = has_mid or len(lora_down_weight.size()) == 4
-            scale = (
-                1.0
-                if lora_alpha is None
-                else float(lora_alpha) / lora_down_weight.size()[0]
-            )
+            scale = 1.0 if lora_alpha is None else float(lora_alpha) / lora_down_weight.size()[0]
 
             if conv2d:
                 if del_conv:
@@ -853,9 +870,7 @@ def resize_lora_model(
                         lora_down_weight.flatten(start_dim=1).to(device),
                     )
                 else:
-                    full_weight_matrix = merge_conv(
-                        lora_down_weight, lora_up_weight, device
-                    )
+                    full_weight_matrix = merge_conv(lora_down_weight, lora_up_weight, device)
                 param_dict = extract_conv(
                     full_weight_matrix,
                     new_conv_rank,
@@ -870,9 +885,7 @@ def resize_lora_model(
                         o_lora_sd.pop(k, None)
                     continue
 
-                full_weight_matrix = merge_linear(
-                    lora_down_weight, lora_up_weight, device
-                )
+                full_weight_matrix = merge_linear(lora_down_weight, lora_up_weight, device)
                 param_dict = extract_linear(
                     full_weight_matrix,
                     new_rank,
@@ -893,7 +906,9 @@ def resize_lora_model(
                 verbose_str += f"sum(S) retained: {sum_retained:.1%}, fro retained: {fro_retained:.1%}, max(S) ratio: {max_ratio:0.1f}"
 
             if verbose and dynamic_method:
-                verbose_str += f", dynamic | dim: {param_dict['new_rank']}, alpha: {param_dict['new_alpha']}\n"
+                verbose_str += (
+                    f", dynamic | dim: {param_dict['new_rank']}, alpha: {param_dict['new_alpha']}\n"
+                )
             else:
                 verbose_str += "\n"
 
@@ -911,9 +926,7 @@ def resize_lora_model(
             o_lora_sd[f"{block_name}.lora_up.weight"] = (
                 param_dict["lora_up"].to(save_dtype).contiguous()
             )
-            o_lora_sd[f"{block_name}.alpha"] = torch.tensor(
-                param_dict["new_alpha"]
-            ).to(save_dtype)
+            o_lora_sd[f"{block_name}.alpha"] = torch.tensor(param_dict["new_alpha"]).to(save_dtype)
 
             del param_dict
 
@@ -937,9 +950,7 @@ def resize(args):
             "The --save_to argument must be specified and must be a .ckpt , .pt, .pth or .safetensors file."
         )
 
-    args.new_conv_rank = (
-        args.new_conv_rank if args.new_conv_rank is not None else args.new_rank
-    )
+    args.new_conv_rank = args.new_conv_rank if args.new_conv_rank is not None else args.new_rank
 
     def str_to_dtype(p):
         if p in ["float", "fp32"]:
@@ -948,9 +959,7 @@ def resize(args):
             return torch.float16
         return torch.bfloat16 if p in ["bf16", "bfloat16"] else None
 
-    merge_dtype = str_to_dtype(
-        "float"
-    )  # matmul method above only seems to work in float32
+    merge_dtype = str_to_dtype("float")  # matmul method above only seems to work in float32
     save_dtype = str_to_dtype(args.save_precision)
     if save_dtype is None:
         save_dtype = merge_dtype
@@ -1015,14 +1024,10 @@ def resize(args):
                 conv_desc = "(conv: Deleted Conv Dims)"
             else:
                 conv_desc = (
-                    ""
-                    if args.new_rank == args.new_conv_rank
-                    else f" (conv: {args.new_conv_rank})"
+                    "" if args.new_rank == args.new_conv_rank else f" (conv: {args.new_conv_rank})"
                 )
             if args.del_linear:
-                metadata["ss_training_comment"] = (
-                    f"Deleted Linear Dims{conv_desc}; {comment}"
-                )
+                metadata["ss_training_comment"] = f"Deleted Linear Dims{conv_desc}; {comment}"
             else:
                 metadata["ss_training_comment"] = (
                     f"dimension is resized from {old_dim} to {args.new_rank}{conv_desc}; {comment}"
@@ -1043,9 +1048,7 @@ def resize(args):
             metadata["ss_network_dim"] = "Dynamic"
             metadata["ss_network_alpha"] = "Dynamic"
 
-    model_hash, legacy_hash = train_util.precalculate_safetensors_hashes(
-        state_dict, metadata
-    )
+    model_hash, legacy_hash = train_util.precalculate_safetensors_hashes(state_dict, metadata)
     metadata["sshs_model_hash"] = model_hash
     metadata["sshs_legacy_hash"] = legacy_hash
 
@@ -1126,8 +1129,8 @@ def setup_parser() -> argparse.ArgumentParser:
         type=str,
         default=None,
         help="Path to base model checkpoint (.safetensors) for scoring-based resize. "
-             "When provided, singular values are scored against base-model statistics "
-             "instead of using the standard rank-truncation approach.",
+        "When provided, singular values are scored against base-model statistics "
+        "instead of using the standard rank-truncation approach.",
     )
     parser.add_argument(
         "--base_model_type",
@@ -1141,9 +1144,9 @@ def setup_parser() -> argparse.ArgumentParser:
         type=str,
         default="fro_ckpt=1,thr=-3.0",
         help="Scoring recipe for base-model-aware resize. Format: key=val,key=val,... "
-             "Score keys: spn_lora, spn_ckpt, subspace, fro_lora, fro_ckpt, params. "
-             "Control keys: size=<MB>, thr=<threshold>, rescale=<factor>. "
-             "At least one score key and either 'size' or 'thr' must be specified.",
+        "Score keys: spn_lora, spn_ckpt, subspace, fro_lora, fro_ckpt, params. "
+        "Control keys: size=<MB>, thr=<threshold>, rescale=<factor>. "
+        "At least one score key and either 'size' or 'thr' must be specified.",
     )
 
     return parser
@@ -1158,7 +1161,5 @@ if __name__ == "__main__":
         output_folder = Path("../default_output")
         if not output_folder.is_dir():
             output_folder.mkdir()
-        args.save_to = (
-            output_folder.joinpath(Path(args.save_to).name).resolve().as_posix()
-        )
+        args.save_to = output_folder.joinpath(Path(args.save_to).name).resolve().as_posix()
     resize(args)
