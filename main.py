@@ -150,26 +150,24 @@ async def start_training(request: Request) -> JSONResponse:
         )
     is_sdxl = request.query_params.get("sdxl", "False") == "True"
     train_type = request.query_params.get("train_mode", "lora")
-    is_flux = request.query_params.get("flux", "False") == "True"
     is_anima = request.query_params.get("anima", "False") == "True"
 
     # Parse accelerate (multi-GPU) settings
     accelerate_enabled = request.query_params.get("accelerate_enabled", "False") == "True"
     accelerate_num_processes = int(request.query_params.get("accelerate_num_processes", "2"))
     accelerate_main_process_port = int(request.query_params.get("accelerate_main_process_port", "29500"))
-    match [train_type, is_sdxl, is_flux, is_anima]:
-        case ["lora", True, False, False]:
+    match [train_type, is_sdxl, is_anima]:
+        case ["lora", True, False]:
             app.state.TRAIN_SCRIPT = "sdxl_train_network.py"
-        case ["lora", False, False, True]:
+        case ["lora", False, True]:
             app.state.TRAIN_SCRIPT = "anima_train_network.py"
         case _:
-            print("Unknown training request: {request.query_params}")
+            print(f"Unknown training request: {request.query_params}")
             return JSONResponse(
                 {
                     "detail": "Invalid Train Parameters",
                     "sdxl": is_sdxl,
                     "train_type": train_type,
-                    "flux": is_flux,
                     "anima": is_anima,
                 },
                 status_code=status.HTTP_400_BAD_REQUEST,

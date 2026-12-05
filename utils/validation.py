@@ -216,8 +216,8 @@ def validate_dataset_args(args: dict) -> tuple[bool, list[str], dict]:
         if key == "subsets":
             continue
         for arg, val in value.items():
-            if (val is None or 
-                (isinstance(val, str) and val.strip() == '') or 
+            if (val is None or
+                (isinstance(val, str) and val.strip() == '') or
                 (isinstance(val, bool) and val == False)):
                 continue
             if arg == "max_token_length" and val == 75:
